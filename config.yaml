@@ -1,0 +1,56 @@
+feature_engineering:
+  min_data_points: 50
+  windows: [5, 10, 20, 50, 100]
+  rsi_window: 14
+  bb_window: 20
+  bb_dev: 2
+  cci_window: 20
+  adx_window: 14
+  vwap_window: 20
+
+model_params:
+  transformer:
+    num_heads: 4
+    key_dim: 64
+    ff_units: 128
+  temporal_fusion:
+    lstm_units: [128, 64]
+    gru_units: [128, 64]
+    conv_filters: [128, 64]
+    attention_heads: 4
+    attention_key_dim: 64
+    dropout_rate: 0.3
+  lightweight:
+    lstm_units: [64, 32]
+  optimizer:
+    learning_rate: 0.001
+
+training:
+  default_epochs: 50
+  batch_size: 32
+  patience_early_stopping: 10
+  patience_reduce_lr: 5
+  factor_reduce_lr: 0.5
+  min_lr: 1e-5
+  train_split: 0.8
+  uncertainty_samples: 50
+  shap_background_size: 20
+  time_steps: 60
+
+plotting:
+  theme:
+    bg: "#121212"
+    fg: "#E0E0E0"
+    plot_bg: "#1E293B"
+    plot_grid: "#334155"
+    profit_positive: "#10B981"
+    profit_negative: "#EF4444"
+    prediction_line: "#3B82F6"
+    historical_line: "#64748B"
+    uncertainty_band: "#3B82F680"
+    button_fetch_bg: "#3B82F6"
+    button_train_bg: "#10B981"
+    button_reset_bg: "#EF4444"
+    button_test_bg: "#F59E0B"
+    header_bg: "#1E293B"
+    header_fg: "#E0E0E0"

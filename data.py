@@ -1,0 +1,90 @@
+import pandas as pd
+import numpy as np
+import yfinance as yf
+from ta.volatility import BollingerBands
+from ta.momentum import RSIIndicator
+from ta.trend import MACD, ADXIndicator, CCIIndicator
+from ta.volume import OnBalanceVolumeIndicator
+from PyQt5.QtCore import QThread, pyqtSignal
+from utils import load_config
+
+config = load_config()
+
+class FetchWorker(QThread):
+    finished = pyqtSignal(pd.DataFrame)
+    progress = pyqtSignal(int)
+    error = pyqtSignal(str)
+
+    def __init__(self, ticker, period, include_market=True):
+        super().__init__()
+        self.ticker = ticker
+        self.period = period
+        self.include_market = include_market
+
+    def run(self):
+        try:
+            self.progress.emit(10)
+            df = yf.download(self.ticker, period=self.period, progress=False)
+            if df.empty:
+                self.error.emit("No data fetched.")
+                return
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            col = "Close" if "Close" in df.columns else df.columns[0]
+            df.rename(columns={col: "Close"}, inplace=True)
+            df["Close"] = pd.to_numeric(df["Close"], errors="coerce")
+            self.progress.emit(50)
+            feats = compute_features(df)
+            self.progress.emit(100)
+            self.finished.emit(feats)
+        except Exception as e:
+            self.error.emit(str(e))
+
+def compute_features(df: pd.DataFrame) -> pd.DataFrame:
+    if len(df) < config["feature_engineering"]["min_data_points"]:
+        raise ValueError("Insufficient data for features.")
+    df = df.copy()
+    for col in ["Close", "High", "Low", "Volume"]:
+        if col not in df.columns:
+            raise ValueError(f"Missing column: {col}")
+
+    df["Returns"] = df["Close"].pct_change()
+    df["LogReturns"] = np.log(df["Close"] / df["Close"].shift(1))
+
+    for w in config["feature_engineering"]["windows"]:
+        df[f"SMA{w}"] = df["Close"].rolling(w).mean()
+        df[f"EMA{w}"] = df["Close"].ewm(span=w, adjust=False).mean()
+
+    bb = BollingerBands(df["Close"],
+                        window=config["feature_engineering"]["bb_window"],
+                        window_dev=config["feature_engineering"]["bb_dev"])
+    df["BB_Upper"] = bb.bollinger_hband()
+    df["BB_Lower"] = bb.bollinger_lband()
+    df["BB_Width"] = (df["BB_Upper"] - df["BB_Lower"]) / df["Close"]
+    df["BB_Percent"] = (df["Close"] - df["BB_Lower"]) / (df["BB_Upper"] - df["BB_Lower"] + 1e-8)
+
+    rsi = RSIIndicator(df["Close"], window=config["feature_engineering"]["rsi_window"])
+    df["RSI14"] = rsi.rsi()
+
+    macd = MACD(df["Close"])
+    df["MACD"] = macd.macd()
+    df["MACD_Signal"] = macd.macd_signal()
+    df["MACD_Hist"] = macd.macd_diff()
+
+    adx = ADXIndicator(df["High"], df["Low"], df["Close"],
+                       window=config["feature_engineering"]["adx_window"])
+    df["ADX"] = adx.adx()
+
+    cci = CCIIndicator(df["High"], df["Low"], df["Close"],
+                       window=config["feature_engineering"]["cci_window"])
+    df["CCI"] = cci.cci()
+
+    obv = OnBalanceVolumeIndicator(close=df["Close"], volume=df["Volume"])
+    df["OBV"] = obv.on_balance_volume()
+
+    df["Rolling_Std_20"] = df["Close"].rolling(20).std()
+    df["Close_Lag1"] = df["Close"].shift(1)
+    df["Momentum_5"] = df["Close"] - df["Close"].shift(5)
+    df["VWAP_20"] = (df["Close"] * df["Volume"]).rolling(20).sum() / df["Volume"].rolling(20).sum()
+
+    return df.dropna()
