@@ -5,7 +5,7 @@ import pandas as pd
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QPlainTextEdit, QMessageBox,
-    QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox, QMenuBar, QStatusBar
+    QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox, QStatusBar
 )
 from PyQt5.QtCore import Qt
 import matplotlib.pyplot as plt
@@ -262,8 +262,6 @@ QTabWidget::pane{ border:none; }
         self.test_button.setEnabled(self.data is not None)
 
 if __name__ == "__main__":
-    import sys
-    from PyQt5.QtWidgets import QApplication
     app = QApplication(sys.argv)
     w = MainWindow()
     w.show()
