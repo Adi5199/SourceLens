@@ -4,134 +4,121 @@ import numpy as np
 import pandas as pd
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QTextEdit, QMessageBox,
-    QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox
+    QLabel, QLineEdit, QPushButton, QPlainTextEdit, QMessageBox,
+    QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox, QMenuBar, QStatusBar
 )
 from PyQt5.QtCore import Qt
 import matplotlib.pyplot as plt
+plt.style.use("dark_background")
+import matplotlib.dates as mdates
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
 
 from utils import colors, stylize, load_config
 from data import FetchWorker
 from train import TrainWorker, TestWorker
 from backtest import run_backtest
 
-# Load configuration
 config = load_config()
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        self._create_menu()
+        self.status = QStatusBar(); self.setStatusBar(self.status)
         self.setWindowTitle("Advanced Stock Prediction App")
         self.resize(1100, 800)
 
-        # Data and state
+        # State
         self.data = None
-        self.predictions = None
+        self.preds_open = None
+        self.preds_close = None
         self.feature_importance = None
 
-        # Build UI
         self._init_ui()
 
-    def _init_ui(self):
-        # Styling
-        self.setStyleSheet(f"""
-QMainWindow, QWidget {{ background-color: {colors['bg']}; color: {colors['fg']}; }}
-QPushButton {{ background-color: {colors['button_fetch_bg']}; color: {colors['fg']}; padding:8px; border:none; border-radius:4px; }}
-QPushButton:hover {{ background-color: #4F8EF7; }}
-QLineEdit, QTextEdit, QComboBox {{ background-color: #374151; color: {colors['fg']}; padding:6px; border-radius:4px; border:1px solid #4B5563; }}
-QProgressBar {{ background-color: #374151; border-radius:4px; border:1px solid #4B5563; text-align:center; }}
-QProgressBar::chunk {{ background-color: {colors['button_fetch_bg']}; border-radius:3px; }}
-""")
-        # Central widget
-        central = QWidget()
-        self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
+    def _create_menu(self):
+        menu = self.menuBar()
+        file_menu = menu.addMenu("File")
+        file_menu.addAction("Export Chart...")
+        file_menu.addAction("Exit", self.close)
+        help_menu = menu.addMenu("Help")
+        help_menu.addAction("About")
 
-        # Header
+    def _init_ui(self):
+        central = QWidget(); self.setCentralWidget(central)
+        layout = QVBoxLayout(central, spacing=12)
+        layout.setContentsMargins(16,16,16,16)
         header = QLabel("Advanced Stock Prediction App")
-        header.setStyleSheet(f"font-size:24pt; font-weight:bold; color:{colors['header_fg']}; padding:10px;")
+        header.setStyleSheet(f"font-size:24pt; font-weight:bold; color:{colors['header_fg']};")
         layout.addWidget(header)
 
-        # Input controls
+        # Input
         row1 = QHBoxLayout()
-        row1.addWidget(QLabel("Ticker:"))
-        self.ticker_edit = QLineEdit("RELIANCE.NS")
-        row1.addWidget(self.ticker_edit)
-        row1.addWidget(QLabel("Period:"))
-        self.period_combo = QComboBox()
-        self.period_combo.addItems(["1mo","3mo","6mo","1y","2y","5y","10y","max"])
-        self.period_combo.setCurrentText("1y")
-        row1.addWidget(self.period_combo)
-        row1.addWidget(QLabel("Forecast Days:"))
-        self.forecast_edit = QLineEdit("30")
-        row1.addWidget(self.forecast_edit)
+        self.ticker_edit = QLineEdit(); self.ticker_edit.setPlaceholderText("Ticker, e.g. AAPL")
+        row1.addWidget(QLabel("Ticker:")); row1.addWidget(self.ticker_edit)
+        self.period_combo = QComboBox(); self.period_combo.addItems(["1mo","3mo","6mo","1y","2y","5y","10y","max"])
+        self.period_combo.setToolTip("Historical lookback period")
+        row1.addWidget(QLabel("Period:")); row1.addWidget(self.period_combo)
+        self.forecast_edit = QLineEdit(); self.forecast_edit.setPlaceholderText("30")
+        row1.addWidget(QLabel("Forecast Days:")); row1.addWidget(self.forecast_edit)
         layout.addLayout(row1)
 
-        # Model & options
+        # Options
         row2 = QHBoxLayout()
         self.market_checkbox = QCheckBox("Include Market Data")
-        self.market_checkbox.setChecked(True)
+        self.market_checkbox.setToolTip("Adds market indices as features")
         row2.addWidget(self.market_checkbox)
-        row2.addWidget(QLabel("Model Type:"))
-        self.model_combo = QComboBox()
-        self.model_combo.addItems([
-            "Ensemble (Recommended)", "Single Model", "Lightweight", "Transformer"
-        ])
-        row2.addWidget(self.model_combo)
-        row2.addWidget(QLabel("Epochs:"))
-        self.epochs_slider = QSlider(Qt.Horizontal)
-        self.epochs_slider.setMinimum(10)
-        self.epochs_slider.setMaximum(100)
-        self.epochs_slider.setValue(config["training"]["default_epochs"])
-        self.epochs_label = QLabel(str(config["training"]["default_epochs"]))
+        self.model_combo = QComboBox(); self.model_combo.addItems(["Ensemble","Single","Lightweight","Transformer"])
+        self.model_combo.setToolTip("Model architecture")
+        row2.addWidget(QLabel("Model:")); row2.addWidget(self.model_combo)
+        self.epochs_slider = QSlider(Qt.Horizontal); self.epochs_slider.setMinimum(10); self.epochs_slider.setMaximum(100)
+        self.epochs_slider.setValue(config["training"]["default_epochs"]); self.epochs_label = QLabel(str(config["training"]["default_epochs"]))
         self.epochs_slider.valueChanged.connect(lambda v: self.epochs_label.setText(str(v)))
-        row2.addWidget(self.epochs_slider)
-        row2.addWidget(self.epochs_label)
+        row2.addWidget(QLabel("Epochs:")); row2.addWidget(self.epochs_slider); row2.addWidget(self.epochs_label)
         layout.addLayout(row2)
 
-        # Action buttons
+        # Buttons
         btns = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch Data")
-        self.train_button = QPushButton("Train & Predict")
-        self.train_button.setEnabled(False)
-        self.test_button = QPushButton("Test Accuracy")
-        self.test_button.setEnabled(False)
+        self.train_button = QPushButton("Train & Predict"); self.train_button.setEnabled(False)
+        self.test_button = QPushButton("Test Accuracy"); self.test_button.setEnabled(False)
         self.reset_button = QPushButton("Reset")
-        btns.addWidget(self.fetch_button)
-        btns.addWidget(self.train_button)
-        btns.addWidget(self.test_button)
-        btns.addWidget(self.reset_button)
+        btns.addWidget(self.fetch_button); btns.addWidget(self.train_button)
+        btns.addWidget(self.test_button); btns.addWidget(self.reset_button)
         layout.addLayout(btns)
 
-        # Progress and status
-        self.progress_bar = QProgressBar()
-        layout.addWidget(self.progress_bar)
-        self.status_text = QTextEdit()
-        self.status_text.setReadOnly(True)
-        self.status_text.setFixedHeight(100)
+        # Status
+        self.progress_bar = QProgressBar(); layout.addWidget(self.progress_bar)
+        self.status_text = QPlainTextEdit(); self.status_text.setReadOnly(True); self.status_text.setFixedHeight(80)
         layout.addWidget(self.status_text)
 
-        # Tabbed charts
+        # Tabs
         self.tabs = QTabWidget()
-        # Price Prediction
-        self.price_figure = plt.figure(figsize=(10,6))
-        self.price_canvas = FigureCanvas(self.price_figure)
-        ptab = QWidget(); QVBoxLayout(ptab).addWidget(self.price_canvas)
-        self.tabs.addTab(ptab, "Price Prediction")
-        # Technical Indicators
-        self.tech_figure = plt.figure(figsize=(10,6))
-        self.tech_canvas = FigureCanvas(self.tech_figure)
-        ttab = QWidget(); QVBoxLayout(ttab).addWidget(self.tech_canvas)
-        self.tabs.addTab(ttab, "Technical Indicators")
-        # Feature Importance
-        self.feature_figure = plt.figure(figsize=(10,6))
-        self.feature_canvas = FigureCanvas(self.feature_figure)
-        ftab = QWidget(); QVBoxLayout(ftab).addWidget(self.feature_canvas)
-        self.tabs.addTab(ftab, "Feature Importance")
+        self.tabs.setStyleSheet("""
+QTabBar::tab { background:#374151; color:#F9FAFB; padding:8px; }
+QTabBar::tab:selected{ background:#1F2937; }
+QTabWidget::pane{ border:none; }
+""")
+        # Price tab
+        self.price_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
+        self.price_canvas = FigureCanvas(self.price_fig)
+        price_tab = QWidget(); pl = QVBoxLayout(price_tab)
+        pl.addWidget(self.price_canvas); pl.addWidget(NavigationToolbar(self.price_canvas,self))
+        self.tabs.addTab(price_tab, "Price")
+        # Tech tab
+        self.tech_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
+        self.tech_canvas = FigureCanvas(self.tech_fig)
+        tech_tab = QWidget(); QVBoxLayout(tech_tab).addWidget(self.tech_canvas)
+        self.tabs.addTab(tech_tab, "Indicators")
+        # Feature tab
+        self.feat_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
+        self.feat_canvas = FigureCanvas(self.feat_fig)
+        feat_tab = QWidget(); QVBoxLayout(feat_tab).addWidget(self.feat_canvas)
+        self.tabs.addTab(feat_tab, "Features")
         layout.addWidget(self.tabs)
 
-        # Signal connections
+        # Connections
         self.fetch_button.clicked.connect(self.fetch_data)
         self.train_button.clicked.connect(self.train_model)
         self.test_button.clicked.connect(self.test_accuracy)
@@ -142,176 +129,142 @@ QProgressBar::chunk {{ background-color: {colors['button_fetch_bg']}; border-rad
         if not ticker:
             QMessageBox.warning(self, "Input Error", "Enter a ticker.")
             return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         self.fetch_button.setEnabled(False)
-        self.status_text.setText(f"Fetching {ticker}...")
+        self.status_text.appendPlainText(f"Fetching {ticker}...")
         self.progress_bar.setValue(0)
-        self.fetch_worker = FetchWorker(
-            ticker, self.period_combo.currentText(), self.market_checkbox.isChecked()
-        )
+        self.fetch_worker = FetchWorker(ticker, self.period_combo.currentText(), self.market_checkbox.isChecked())
         self.fetch_worker.progress.connect(self.progress_bar.setValue)
         self.fetch_worker.finished.connect(self.on_fetch_finished)
         self.fetch_worker.error.connect(self.on_error)
         self.fetch_worker.start()
 
     def on_fetch_finished(self, data: pd.DataFrame):
+        QApplication.restoreOverrideCursor()
         self.data = data
-        self.status_text.append(f"Fetched {len(data)} rows.")
-        self.train_button.setEnabled(True)
-        self.test_button.setEnabled(True)
-        self.fetch_button.setEnabled(True)
+        self.status_text.appendPlainText(f"Fetched {len(data)} rows.")
+        self.fetch_button.setEnabled(True); self.train_button.setEnabled(True); self.test_button.setEnabled(True)
         self.plot_historical_data()
 
     def plot_historical_data(self):
         if self.data is None: return
-        self.price_figure.clear()
-        ax1 = self.price_figure.add_subplot(211)
+        self.price_fig.clear()
+        ax1 = self.price_fig.add_subplot(211)
         stylize(ax1)
         ax1.plot(self.data.index, self.data['Close'], color=colors['historical_line'])
         ax1.set_title("Close Price")
-        ax2 = self.price_figure.add_subplot(212, sharex=ax1)
+        ax1.xaxis.set_major_locator(mdates.MonthLocator(1)); ax1.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+        plt.setp(ax1.get_xticklabels(), rotation=45, ha='right')
+        ax2 = self.price_fig.add_subplot(212, sharex=ax1)
         stylize(ax2)
-        vol_colors = [
-            colors['profit_positive'] if i == 0 or self.data['Close'].iat[i] > self.data['Close'].iat[i-1]
-            else colors['profit_negative']
-            for i in range(len(self.data))
-        ]
-        ax2.bar(self.data.index, self.data['Volume'], color=vol_colors, alpha=0.7)
-        self.price_canvas.draw()
+        vols = self.data['Volume']; cols = [colors['profit_positive'] if i==0 or vols.iat[i]>vols.iat[i-1] else colors['profit_negative'] for i in range(len(vols))]
+        ax2.bar(self.data.index, vols, color=cols, alpha=0.7)
+        ax2.set_title("Volume")
+        ax2.xaxis.set_major_locator(mdates.MonthLocator(1)); ax2.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+        plt.setp(ax2.get_xticklabels(), rotation=45, ha='right')
+        self.price_fig.tight_layout(); self.price_canvas.draw()
 
     def train_model(self):
         if self.data is None:
             QMessageBox.warning(self, "No Data", "Fetch first.")
             return
         days = int(self.forecast_edit.text())
-        mtext = self.model_combo.currentText()
-        mtype = ("single" if "Single" in mtext else 
-                 "lightweight" if "Lightweight" in mtext else 
-                 "transformer" if "Transformer" in mtext else "ensemble")
+        mtype = self.model_combo.currentText().lower()
         epochs = self.epochs_slider.value()
-        self.train_button.setEnabled(False)
-        self.fetch_button.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.train_button.setEnabled(False); self.fetch_button.setEnabled(False)
+        self.status_text.appendPlainText("Training...")
         self.progress_bar.setValue(0)
-        self.status_text.setText("Training...")
-        self.train_worker = TrainWorker(
-            self.data, days,
-            model_type=mtype,
-            time_steps=config["training"]["time_steps"],
-            epochs=epochs
-        )
+        self.train_worker = TrainWorker(self.data, days, model_type=mtype,
+                                        time_steps=config["training"]["time_steps"], epochs=epochs)
         self.train_worker.progress.connect(self.progress_bar.setValue)
         self.train_worker.finished.connect(self.on_train_finished)
         self.train_worker.error.connect(self.on_error)
         self.train_worker.start()
 
-    def on_train_finished(self, preds, rmse, mae, mape, uncert, feat_imp):
-        self.predictions = preds
-        self.feature_importance = feat_imp
-        self.status_text.append(
-            f"Done. RMSE={rmse:.2f}, MAE={mae:.2f}, MAPE={mape:.2f}%"
-        )
-        if preds:
-            self.status_text.append(f"Next day forecast: {preds[0]:.2f}")
-        # Re-enable after training
-        self.train_button.setEnabled(True)
-        self.fetch_button.setEnabled(True)
-        self.test_button.setEnabled(True)
-        # Plot results
-        self.plot_predictions()
-        self.plot_feature_importance()
+    def on_train_finished(self, o, c, rmse_o, mae_o, mape_o, rmse_c, mae_c, mape_c, uncert, feat_imp):
+        QApplication.restoreOverrideCursor()
+        self.preds_open = o; self.preds_close = c; self.feature_importance = feat_imp
+        fmt = lambda x: f"{x:,.2f}"
+        self.status_text.appendPlainText(f"Next-day Open: ₹{fmt(o[0])}   Close: ₹{fmt(c[0])}")
+        self.status_text.appendPlainText(f"Open Err(MAPE): {mape_o:.2f}%   Close Err(MAPE): {mape_c:.2f}%")
+        self.train_button.setEnabled(True); self.fetch_button.setEnabled(True); self.test_button.setEnabled(True)
+        self.plot_predictions(); self.plot_feature_importance()
 
     def plot_predictions(self):
-        if self.data is None or self.predictions is None: return
-        self.price_figure.clear()
-        ax = self.price_figure.add_subplot(111)
-        stylize(ax)
+        if self.data is None or self.preds_open is None: return
+        self.price_fig.clear()
+        ax = self.price_fig.add_subplot(111); stylize(ax)
         hist = self.data['Close'].values[-config["training"]["time_steps"]:]
         dates = self.data.index[-config["training"]["time_steps"]:]
         ax.plot(dates, hist, label="History", color=colors['historical_line'])
+        ax.xaxis.set_major_locator(mdates.MonthLocator(1)); ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+        plt.setp(ax.get_xticklabels(), rotation=45, ha='right')
         last = self.data.index[-1]
-        fdates = [last + dt.timedelta(days=i+1) for i in range(len(self.predictions))]
-        ax.plot(fdates, self.predictions, label="Prediction", linestyle="--", color=colors['prediction_line'])
-        # Embed backtest metrics
-        hist_series = pd.Series(hist, index=dates)
-        metrics = run_backtest(hist_series)
-        metrics_text = "\n".join(f"{k}: {metrics[k]:.2f}" for k in metrics)
-        ax.text(
-            0.02, 0.98, metrics_text,
-            transform=ax.transAxes, verticalalignment="top",
-            bbox=dict(facecolor="white", alpha=0.8, edgecolor="gray")
-        )
-        ax.legend()
-        self.price_canvas.draw()
+        fdates = [last + dt.timedelta(days=i+1) for i in range(len(self.preds_open))]
+        ax.plot(fdates, self.preds_open, label="Open", linestyle=":", color=colors['prediction_line'])
+        ax.plot(fdates, self.preds_close, label="Close", linestyle="--", color=colors['prediction_line'])
+        metrics = run_backtest(pd.Series(hist, index=dates))
+        txt = "  ".join(f"{k}: {metrics[k]:.2f}" for k in metrics)
+        ax.text(0.02,0.98, txt, transform=ax.transAxes, va='top', bbox=dict(facecolor='white',alpha=0.8))
+        ax.legend(); self.price_fig.tight_layout(); self.price_canvas.draw()
 
     def plot_feature_importance(self):
         if not self.feature_importance: return
-        self.feature_figure.clear()
-        ax = self.feature_figure.add_subplot(111)
-        stylize(ax)
-        items = sorted(self.feature_importance.items(), key=lambda x: -x[1])[:10]
-        labels, vals = zip(*items)
-        y = np.arange(len(labels))
-        ax.barh(y, vals)
-        ax.set_yticks(y)
-        ax.set_yticklabels(labels)
-        ax.invert_yaxis()
-        self.feature_canvas.draw()
+        self.feat_fig.clear(); ax = self.feat_fig.add_subplot(111); stylize(ax)
+        items = sorted(self.feature_importance.items(), key=lambda x:-x[1])[:10]
+        lbls, val = zip(*items); y = np.arange(len(lbls))
+        ax.barh(y, val); ax.set_yticks(y); ax.set_yticklabels(lbls); ax.invert_yaxis()
+        self.feat_fig.tight_layout(); self.feat_canvas.draw()
 
     def test_accuracy(self):
         if self.data is None:
             QMessageBox.warning(self, "No Data", "Fetch first.")
             return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         self.test_button.setEnabled(False)
-        self.status_text.setText("Testing...")
-        mtext = self.model_combo.currentText()
-        mtype = ("single" if "Single" in mtext else
-                 "lightweight" if "Lightweight" in mtext else
-                 "transformer" if "Transformer" in mtext else "ensemble")
-        self.test_worker = TestWorker(
-            self.data, model_type=mtype,
-            time_steps=config["training"]["time_steps"],
-            epochs=config["training"]["default_epochs"]
-        )
+        self.status_text.appendPlainText("Testing accuracy...")
+        mtype = self.model_combo.currentText().lower()
+        self.test_worker = TestWorker(self.data, model_type=mtype,
+                                      time_steps=config["training"]["time_steps"],
+                                      epochs=config["training"]["default_epochs"])
         self.test_worker.progress.connect(self.progress_bar.setValue)
         self.test_worker.finished.connect(self.on_test_finished)
         self.test_worker.error.connect(self.on_error)
         self.test_worker.start()
 
     def on_test_finished(self, pred, act, ae, re):
-        txt = f"Pred={pred:.2f}, Act={act:.2f}, Err={ae:.2f} ({re:.2f}% )"
-        self.status_text.setText(txt)
-        QMessageBox.information(self, "Test Results", txt)
+        QApplication.restoreOverrideCursor()
+        fmt = lambda x: f"{x:,.2f}"
+        self.status_text.appendPlainText(
+            f"Test → Pred: ₹{fmt(pred)}  Act: ₹{fmt(act)}  Err: ₹{fmt(ae)} ({re:.2f}%)"
+        )
+        QMessageBox.information(self, "Test Results",
+                                f"Pred: ₹{fmt(pred)}\nAct: ₹{fmt(act)}\nError: {re:.2f}%")
         self.test_button.setEnabled(True)
 
     def reset(self):
-        # Clear state
-        self.data = None
-        self.predictions = None
-        self.feature_importance = None
-        # Clear figures
-        for fig, canv in [
-            (self.price_figure, self.price_canvas),
-            (self.tech_figure, self.tech_canvas),
-            (self.feature_figure, self.feature_canvas)
-        ]:
-            fig.clear()
-            canv.draw()
-        # Reset controls
-        self.fetch_button.setEnabled(True)
-        self.train_button.setEnabled(False)
-        self.test_button.setEnabled(False)
-        self.progress_bar.setValue(0)
-        self.status_text.setText("Reset.")
+        if QMessageBox.question(self, "Confirm", "Clear all data?") != QMessageBox.Yes:
+            return
+        self.data = None; self.preds_open = None; self.preds_close = None; self.feature_importance = None
+        for fig,canv in [(self.price_fig,self.price_canvas),(self.tech_fig,self.tech_canvas),(self.feat_fig,self.feat_canvas)]:
+            fig.clear(); canv.draw()
+        self.fetch_button.setEnabled(True); self.train_button.setEnabled(False); self.test_button.setEnabled(False)
+        self.progress_bar.setValue(0); self.status_text.clear()
 
     def on_error(self, msg):
-        self.status_text.setText(f"Error: {msg}")
+        QApplication.restoreOverrideCursor()
+        self.status_text.appendPlainText(f"Error: {msg}")
         QMessageBox.critical(self, "Error", msg)
         self.fetch_button.setEnabled(True)
+        # Only enable train/test when data is loaded
         self.train_button.setEnabled(self.data is not None)
         self.test_button.setEnabled(self.data is not None)
 
 if __name__ == "__main__":
+    import sys
+    from PyQt5.QtWidgets import QApplication
     app = QApplication(sys.argv)
     w = MainWindow()
     w.show()
     sys.exit(app.exec_())
-
