@@ -38,11 +38,16 @@ class FetchWorker(QThread):
             # Optionally include market index data
             market = None
             if self.include_market:
+codex/fix--market--not-defined-error
                 try:
                     market = yf.download(MARKET_SYMBOL, period=self.period, progress=False)
                 except Exception as e:
                     self.error.emit(f"Market data fetch failed: {e}")
                 if market is not None and not market.empty:
+
+                market = yf.download(MARKET_SYMBOL, period=self.period, progress=False)
+                if not market.empty:
+
                     if isinstance(market.columns, pd.MultiIndex):
                         market.columns = market.columns.get_level_values(0)
                     market_close = pd.to_numeric(market["Close"], errors="coerce")
