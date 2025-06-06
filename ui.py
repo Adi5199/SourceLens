@@ -29,6 +29,13 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Advanced Stock Prediction App")
         self.resize(1100, 800)
 
+        # Apply stylesheet if available
+        try:
+            with open("style.qss") as fh:
+                self.setStyleSheet(fh.read())
+        except FileNotFoundError:
+            pass
+
         # State
         self.data = None
         self.preds_open = None

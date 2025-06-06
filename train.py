@@ -93,10 +93,10 @@ class TrainWorker(QThread):
                 ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"])
             ]
 
-            def cross_validate_lr(lr):
+            def cross_validate_lr(lr, base_prog=20, prog_span=10):
                 cv = TimeSeriesSplit(n_splits=tr.get("cross_val_splits", 3))
                 scores = []
-                for train_idx, val_idx in cv.split(X):
+                for fold, (train_idx, val_idx) in enumerate(cv.split(X), start=1):
                     X_tr, X_va = X[train_idx], X[val_idx]
                     yo_tr, yo_va = y_o[train_idx], y_o[val_idx]
                     yc_tr, yc_va = y_c[train_idx], y_c[val_idx]
@@ -123,19 +123,23 @@ class TrainWorker(QThread):
                     mape_o = mean_absolute_percentage_error(true_o, inv_o) * 100
                     mape_c = mean_absolute_percentage_error(true_c, inv_c) * 100
                     scores.append((mape_o + mape_c) / 2)
+                    self.progress.emit(base_prog + int((fold/cv.n_splits)*prog_span))
                 return np.mean(scores)
 
             best_lr = config["model_params"]["optimizer"]["learning_rate"]
             if self.tune_trials:
                 lr_candidates = np.random.uniform(1e-4, 5e-3, self.tune_trials)
                 best_score = float("inf")
-                for lr in lr_candidates:
-                    score = cross_validate_lr(lr)
+                span = 20 / max(1, self.tune_trials)
+                for i, lr in enumerate(lr_candidates):
+                    score = cross_validate_lr(lr, base_prog=20 + int(i*span), prog_span=int(span))
                     if score < best_score:
                         best_score = score
                         best_lr = lr
+                self.progress.emit(40)
             elif self.cross_validate:
-                cross_validate_lr(best_lr)
+                cross_validate_lr(best_lr, base_prog=20, prog_span=20)
+                self.progress.emit(40)
 
             models_open = build_models(best_lr)
             models_close = build_models(best_lr)
