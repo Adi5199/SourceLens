@@ -37,7 +37,7 @@ class FetchWorker(QThread):
 
             # Optionally include market index data
             if self.include_market:
-                market = yf.download(MARKET_SYMBOL, period=self.period, progress=False)
+
                 if not market.empty:
                     if isinstance(market.columns, pd.MultiIndex):
                         market.columns = market.columns.get_level_values(0)

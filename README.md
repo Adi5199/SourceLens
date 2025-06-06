@@ -14,10 +14,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-When fetching data you can tick **Include Market Data** to add a reference
-index as additional features. The symbol used comes from
-`market.index_symbol` in `config.yaml`, so you can switch between the Nifty
-50 (``^NSEI``) or S&P 500 (``^GSPC``) depending on your market.
+
 
 Unit tests can be executed with **pytest**:
 
@@ -26,8 +23,6 @@ pytest
 ```
 
 The color palette used by the UI can be customised via `config.yaml` under
-`plotting.theme`. Button background colours correspond to the keys
-`button_fetch_bg`, `button_train_bg`, `button_test_bg` and `button_reset_bg`.
 
 ## Engineered Features
 
