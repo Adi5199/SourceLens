@@ -17,6 +17,11 @@ python main.py
 Run this command before executing the unit tests as well so that packages like
 `pandas` are available.
 
+Interactive candlestick charts are rendered with **Plotly** inside a
+`QWebEngineView`. Ensure `PyQtWebEngine` is installed (it's included in
+`requirements.txt`). Exported charts can be saved as HTML or images using the
+optional `kaleido` package.
+
 
 
 Unit tests can be executed with **pytest**:
