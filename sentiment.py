@@ -1,15 +1,8 @@
 import pandas as pd
 import requests
-from datetime import datetime
 from utils import load_config
 
 config = load_config()
-
-
-def fetch_sentiment(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-    """Fetch sentiment scores from an external API."""
-    url = config.get("sentiment", {}).get("api_url", "https://example.com/api/sentiment")
-
 
 
 def fetch_sentiment(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
