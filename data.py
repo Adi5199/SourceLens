@@ -9,6 +9,7 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from utils import load_config
 
 config = load_config()
+MARKET_SYMBOL = config.get("market", {}).get("index_symbol", "^GSPC")
 
 class FetchWorker(QThread):
     finished = pyqtSignal(pd.DataFrame)
@@ -33,6 +34,15 @@ class FetchWorker(QThread):
             col = "Close" if "Close" in df.columns else df.columns[0]
             df.rename(columns={col: "Close"}, inplace=True)
             df["Close"] = pd.to_numeric(df["Close"], errors="coerce")
+
+            # Optionally include market index data
+            if self.include_market:
+                market = yf.download(MARKET_SYMBOL, period=self.period, progress=False)
+                if not market.empty:
+                    if isinstance(market.columns, pd.MultiIndex):
+                        market.columns = market.columns.get_level_values(0)
+                    market_close = pd.to_numeric(market["Close"], errors="coerce")
+                    df = df.join(market_close.rename("Market_Close"), how="left")
             self.progress.emit(50)
             feats = compute_features(df)
             self.progress.emit(100)
@@ -50,6 +60,10 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
 
     df["Returns"] = df["Close"].pct_change()
     df["LogReturns"] = np.log(df["Close"] / df["Close"].shift(1))
+
+    if "Market_Close" in df.columns:
+        df["Market_Returns"] = df["Market_Close"].pct_change()
+        df["Market_Close_Lag1"] = df["Market_Close"].shift(1)
 
     for w in config["feature_engineering"]["windows"]:
         df[f"SMA{w}"] = df["Close"].rolling(w).mean()

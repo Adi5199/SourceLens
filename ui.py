@@ -29,6 +29,13 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Advanced Stock Prediction App")
         self.resize(1100, 800)
 
+        # Apply stylesheet if available
+        try:
+            with open("style.qss") as fh:
+                self.setStyleSheet(fh.read())
+        except FileNotFoundError:
+            pass
+
         # State
         self.data = None
         self.preds_open = None
@@ -81,9 +88,13 @@ class MainWindow(QMainWindow):
         # Buttons
         btns = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch Data")
+        self.fetch_button.setStyleSheet(f"background-color:{colors['button_fetch_bg']}")
         self.train_button = QPushButton("Train & Predict"); self.train_button.setEnabled(False)
+        self.train_button.setStyleSheet(f"background-color:{colors['button_train_bg']}")
         self.test_button = QPushButton("Test Accuracy"); self.test_button.setEnabled(False)
+        self.test_button.setStyleSheet(f"background-color:{colors['button_test_bg']}")
         self.reset_button = QPushButton("Reset")
+        self.reset_button.setStyleSheet(f"background-color:{colors['button_reset_bg']}")
         btns.addWidget(self.fetch_button); btns.addWidget(self.train_button)
         btns.addWidget(self.test_button); btns.addWidget(self.reset_button)
         layout.addLayout(btns)
@@ -250,6 +261,7 @@ QTabWidget::pane{ border:none; }
             f"Close Pred: ₹{fmt(pred_c)}\nClose Act: ₹{fmt(act_c)}"
         )
         self.test_button.setEnabled(True)
+        self.progress_bar.setValue(0)
 
     def reset(self):
         if QMessageBox.question(self, "Confirm", "Clear all data?") != QMessageBox.Yes:

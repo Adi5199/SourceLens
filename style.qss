@@ -1,0 +1,27 @@
+QWidget {
+    background-color: #121212;
+    color: #E0E0E0;
+    font-family: Arial;
+    font-size: 12pt;
+}
+
+QPushButton {
+    background-color: #3B82F6;
+    color: white;
+    border-radius: 4px;
+    padding: 6px;
+}
+QPushButton:hover {
+    background-color: #2563EB;
+}
+QPushButton:disabled {
+    background-color: #4B5563;
+}
+
+QTabBar::tab {
+    background: #374151;
+    padding: 8px;
+}
+QTabBar::tab:selected {
+    background: #1F2937;
+}

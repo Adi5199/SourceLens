@@ -49,17 +49,25 @@ def load_config(config_path: Path = None) -> dict:
         logger.error(f"Failed to load config: {e}")
         raise
 
-# Define default color palette
-colors = {
+config = load_config()
+
+# Default color palette
+_default_colors = {
     "bg": "#1F2937",              # dark gray background
     "fg": "#F9FAFB",              # light text
     "button_fetch_bg": "#3B82F6", # blue buttons
+    "button_train_bg": "#10B981", # green train button
+    "button_test_bg": "#F59E0B",  # amber test button
+    "button_reset_bg": "#EF4444", # red reset button
     "header_fg": "#FFFFFF",       # white header text
     "historical_line": "#10B981", # green line for history
     "prediction_line": "#F59E0B", # amber for predictions
     "profit_positive": "#10B981", # green for up volume
     "profit_negative": "#EF4444"  # red for down volume
 }
+
+# Merge theme from config, fallback to defaults if keys missing
+colors = {**_default_colors, **config.get("plotting", {}).get("theme", {})}
 
 def stylize(ax):
     """

@@ -57,3 +57,6 @@ plotting:
     button_test_bg: "#F59E0B"
     header_bg: "#1E293B"
     header_fg: "#E0E0E0"
+
+market:
+  index_symbol: "^NSEI"
