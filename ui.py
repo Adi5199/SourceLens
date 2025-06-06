@@ -5,8 +5,10 @@ import pandas as pd
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QPlainTextEdit, QMessageBox,
-    QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox, QStatusBar
+    QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox, QStatusBar,
+    QGraphicsDropShadowEffect
 )
+from PyQt5.QtGui import QColor
 from PyQt5.QtCore import Qt
 import matplotlib.pyplot as plt
 plt.style.use("dark_background")
@@ -43,6 +45,13 @@ class MainWindow(QMainWindow):
         self.feature_importance = None
 
         self._init_ui()
+
+    def _apply_shadow(self, widget):
+        effect = QGraphicsDropShadowEffect(
+            blurRadius=8, xOffset=0, yOffset=2, color=QColor(0, 0, 0, 150)
+        )
+        widget.setGraphicsEffect(effect)
+        widget.enabledChanged.connect(lambda e: effect.setEnabled(e))
 
     def _create_menu(self):
         menu = self.menuBar()
@@ -89,12 +98,16 @@ class MainWindow(QMainWindow):
         btns = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch Data")
         self.fetch_button.setStyleSheet(f"background-color:{colors['button_fetch_bg']}")
+        self._apply_shadow(self.fetch_button)
         self.train_button = QPushButton("Train & Predict"); self.train_button.setEnabled(False)
         self.train_button.setStyleSheet(f"background-color:{colors['button_train_bg']}")
+        self._apply_shadow(self.train_button)
         self.test_button = QPushButton("Test Accuracy"); self.test_button.setEnabled(False)
         self.test_button.setStyleSheet(f"background-color:{colors['button_test_bg']}")
+        self._apply_shadow(self.test_button)
         self.reset_button = QPushButton("Reset")
         self.reset_button.setStyleSheet(f"background-color:{colors['button_reset_bg']}")
+        self._apply_shadow(self.reset_button)
         btns.addWidget(self.fetch_button); btns.addWidget(self.train_button)
         btns.addWidget(self.test_button); btns.addWidget(self.reset_button)
         layout.addLayout(btns)

@@ -14,6 +14,9 @@ pip install -r requirements.txt
 python main.py
 ```
 
+Run this command before executing the unit tests as well so that packages like
+`pandas` are available.
+
 
 
 Unit tests can be executed with **pytest**:
@@ -23,6 +26,14 @@ pytest
 ```
 
 The color palette used by the UI can be customised via `config.yaml` under
+`plotting.theme`.
+
+## UI Styling
+
+Buttons now feature rounded corners and a subtle drop shadow for a modern look.
+Hovering or pressing them adjusts the background colour. These styles come from
+`style.qss` which is loaded automatically if present. You can tweak fonts,
+colours or disable the shadow effect by editing this stylesheet.
 
 ## Engineered Features
 
