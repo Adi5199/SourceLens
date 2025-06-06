@@ -14,21 +14,23 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Run this command before executing the unit tests as well so that packages like
-`pandas` are available.
-
 Interactive candlestick charts are rendered with **Plotly** inside a
 `QWebEngineView`. Ensure `PyQtWebEngine` is installed (it's included in
 `requirements.txt`). Exported charts can be saved as HTML or images using the
 optional `kaleido` package.
 
+## Testing
 
-
-Unit tests can be executed with **pytest**:
+Make sure dependencies are installed before running the tests:
 
 ```bash
+pip install -r requirements.txt
 pytest
 ```
+
+If a library such as `pandas` is missing the tests will be skipped.
+
+
 
 The color palette used by the UI can be customised via `config.yaml` under
 `plotting.theme`.
@@ -70,3 +72,8 @@ The GUI now features a modern dark theme inspired by uiverse.io snippets. When
 `style.qss` is present in the working directory it will be loaded automatically.
 During model training, progress updates are shown for each cross‑validation fold
 and hyperparameter trial so long operations no longer appear frozen.
+
+## License
+
+Released under the [MIT License](LICENSE).
+

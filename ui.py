@@ -13,10 +13,10 @@ from PyQt5.QtCore import Qt, QEvent
 from PyQt5.QtWebEngineWidgets import QWebEngineView
 import matplotlib.pyplot as plt
 plt.style.use("dark_background")
-import matplotlib.dates as mdates
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 import plotly.graph_objects as go
 import plotly.io as pio
+from plotly.subplots import make_subplots
 
 from utils import colors, stylize, load_config
 from data import FetchWorker
@@ -129,10 +129,10 @@ class MainWindow(QMainWindow):
         price_tab = QWidget(); pl = QVBoxLayout(price_tab)
         pl.addWidget(self.price_view)
         self.tabs.addTab(price_tab, "Price")
-        # Tech tab
-        self.tech_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
-        self.tech_canvas = FigureCanvas(self.tech_fig)
-        tech_tab = QWidget(); QVBoxLayout(tech_tab).addWidget(self.tech_canvas)
+        # Tech tab now uses Plotly for interactivity
+        self.ind_plot = go.Figure()
+        self.ind_view = QWebEngineView()
+        tech_tab = QWidget(); QVBoxLayout(tech_tab).addWidget(self.ind_view)
         self.tabs.addTab(tech_tab, "Indicators")
         # Feature tab
         self.feat_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
@@ -178,32 +178,49 @@ class MainWindow(QMainWindow):
     def plot_indicators(self):
         if self.data is None:
             return
-        self.tech_fig.clear()
-        idx = self.data.index
-        ax1 = self.tech_fig.add_subplot(211)
-        stylize(ax1)
-        ax1.plot(idx, self.data['Close'], label='Close', color=colors['historical_line'])
-        if 'SMA20' in self.data.columns:
-            ax1.plot(idx, self.data['SMA20'], label='SMA20', color='orange')
-        if 'EMA20' in self.data.columns:
-            ax1.plot(idx, self.data['EMA20'], label='EMA20', color='cyan')
-        ax1.set_title('Moving Averages')
-        ax1.legend()
-        ax1.xaxis.set_major_locator(mdates.MonthLocator(1))
-        ax1.xaxis.set_major_formatter(mdates.DateFormatter('%b %Y'))
-        plt.setp(ax1.get_xticklabels(), rotation=45, ha='right')
-
-        ax2 = self.tech_fig.add_subplot(212, sharex=ax1)
-        stylize(ax2)
-        if 'RSI14' in self.data.columns:
-            ax2.plot(idx, self.data['RSI14'], label='RSI14', color='magenta')
-        ax2.set_title('RSI')
-        ax2.set_ylim(0, 100)
-        ax2.xaxis.set_major_locator(mdates.MonthLocator(1))
-        ax2.xaxis.set_major_formatter(mdates.DateFormatter('%b %Y'))
-        plt.setp(ax2.get_xticklabels(), rotation=45, ha='right')
-        ax2.legend()
-        self.tech_fig.tight_layout(); self.tech_canvas.draw()
+        df = self.data
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.03)
+        fig.add_trace(
+            go.Scatter(
+                x=df.index,
+                y=df["Close"],
+                name="Close",
+                line=dict(color=colors["historical_line"]),
+            ),
+            row=1,
+            col=1,
+        )
+        if "SMA20" in df.columns:
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["SMA20"], name="SMA20", line=dict(color="orange")),
+                row=1,
+                col=1,
+            )
+        if "EMA20" in df.columns:
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["EMA20"], name="EMA20", line=dict(color="cyan")),
+                row=1,
+                col=1,
+            )
+        if "RSI14" in df.columns:
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["RSI14"], name="RSI14", line=dict(color="magenta")),
+                row=2,
+                col=1,
+            )
+        fig.update_yaxes(title_text="Price", row=1, col=1)
+        fig.update_yaxes(title_text="RSI", range=[0, 100], row=2, col=1)
+        fig.update_layout(
+            plot_bgcolor=colors["bg"],
+            paper_bgcolor=colors["bg"],
+            font=dict(color=colors["fg"]),
+            hovermode="x unified",
+            height=600,
+            showlegend=True,
+        )
+        self.ind_plot = fig
+        html = pio.to_html(fig, include_plotlyjs="cdn", full_html=False)
+        self.ind_view.setHtml(html)
 
     def train_model(self):
         if self.data is None:
@@ -365,9 +382,19 @@ class MainWindow(QMainWindow):
                         raise RuntimeError(
                             "Image export requires the 'kaleido' package"
                         ) from ve
-                    pio.write_image(self.price_plot, path)
+            elif idx == 1:
+                if path.lower().endswith(".html"):
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(pio.to_html(self.ind_plot, include_plotlyjs="cdn"))
+                else:
+                    try:
+                        pio.write_image(self.ind_plot, path)
+                    except ValueError as ve:
+                        raise RuntimeError(
+                            "Image export requires the 'kaleido' package"
+                        ) from ve
             else:
-                fig = self.tech_fig if idx == 1 else self.feat_fig
+                fig = self.feat_fig
                 fig.savefig(path)
         except Exception as e:
             QMessageBox.warning(self, "Export Failed", str(e))
@@ -378,8 +405,9 @@ class MainWindow(QMainWindow):
         self.data = None; self.preds_open = None; self.preds_close = None; self.feature_importance = None
         self.price_plot = go.Figure()
         self.price_view.setHtml("")
-        for fig, canv in [(self.tech_fig, self.tech_canvas), (self.feat_fig, self.feat_canvas)]:
-            fig.clear(); canv.draw()
+        self.ind_plot = go.Figure()
+        self.ind_view.setHtml("")
+        self.feat_fig.clear(); self.feat_canvas.draw()
         self.fetch_button.setEnabled(True); self.train_button.setEnabled(False); self.test_button.setEnabled(False)
         self.progress_bar.setValue(0); self.status_text.clear()
 
