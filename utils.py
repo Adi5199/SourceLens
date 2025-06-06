@@ -56,6 +56,9 @@ _default_colors = {
     "bg": "#1F2937",              # dark gray background
     "fg": "#F9FAFB",              # light text
     "button_fetch_bg": "#3B82F6", # blue buttons
+    "button_train_bg": "#10B981", # green train button
+    "button_test_bg": "#F59E0B",  # amber test button
+    "button_reset_bg": "#EF4444", # red reset button
     "header_fg": "#FFFFFF",       # white header text
     "historical_line": "#10B981", # green line for history
     "prediction_line": "#F59E0B", # amber for predictions

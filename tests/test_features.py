@@ -20,3 +20,4 @@ def test_compute_features_basic():
     assert "RSI14" in feats.columns
     assert "SMA5" in feats.columns
     assert "Open_Lag1" in feats.columns
+

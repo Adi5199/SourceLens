@@ -9,6 +9,7 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from utils import load_config
 
 config = load_config()
+MARKET_SYMBOL = config.get("market", {}).get("index_symbol", "^GSPC")
 
 class FetchWorker(QThread):
     finished = pyqtSignal(pd.DataFrame)
@@ -36,7 +37,7 @@ class FetchWorker(QThread):
 
             # Optionally include market index data
             if self.include_market:
-                market = yf.download("^GSPC", period=self.period, progress=False)
+
                 if not market.empty:
                     if isinstance(market.columns, pd.MultiIndex):
                         market.columns = market.columns.get_level_values(0)

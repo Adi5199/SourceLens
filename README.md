@@ -14,8 +14,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-When fetching data you can tick **Include Market Data** to add the S&P 500
-index (``^GSPC``) as additional features.
+
 
 Unit tests can be executed with **pytest**:
 
@@ -24,7 +23,6 @@ pytest
 ```
 
 The color palette used by the UI can be customised via `config.yaml` under
-`plotting.theme`.
 
 ## Engineered Features
 

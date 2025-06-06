@@ -322,6 +322,7 @@ class TestWorker(QThread):
             re_o = ae_o / inv_true_o * 100
             ae_c = abs(inv_pred_c - inv_true_c)
             re_c = ae_c / inv_true_c * 100
+            self.progress.emit(100)
             self.finished.emit(inv_pred_o, inv_true_o, ae_o, re_o,
                                inv_pred_c, inv_true_c, ae_c, re_c)
         except Exception as e:
