@@ -359,6 +359,12 @@ class MainWindow(QMainWindow):
                     with open(path, "w", encoding="utf-8") as f:
                         f.write(pio.to_html(self.price_plot, include_plotlyjs="cdn"))
                 else:
+                    try:
+                        pio.write_image(self.price_plot, path)
+                    except ValueError as ve:
+                        raise RuntimeError(
+                            "Image export requires the 'kaleido' package"
+                        ) from ve
                     pio.write_image(self.price_plot, path)
             else:
                 fig = self.tech_fig if idx == 1 else self.feat_fig
