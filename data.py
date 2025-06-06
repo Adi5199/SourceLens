@@ -44,7 +44,7 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     if len(df) < config["feature_engineering"]["min_data_points"]:
         raise ValueError("Insufficient data for features.")
     df = df.copy()
-    for col in ["Close", "High", "Low", "Volume"]:
+    for col in ["Open", "Close", "High", "Low", "Volume"]:
         if col not in df.columns:
             raise ValueError(f"Missing column: {col}")
 
@@ -86,5 +86,10 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     df["Close_Lag1"] = df["Close"].shift(1)
     df["Momentum_5"] = df["Close"] - df["Close"].shift(5)
     df["VWAP_20"] = (df["Close"] * df["Volume"]).rolling(20).sum() / df["Volume"].rolling(20).sum()
+
+    # Features based on the Open column
+    df["Open_Lag1"] = df["Open"].shift(1)
+    df["Open_Pct_Change"] = df["Open"].pct_change()
+    df["Open_Close_Diff"] = df["Open"] - df["Close"]
 
     return df.dropna()
