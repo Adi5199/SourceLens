@@ -223,6 +223,12 @@ class TrainWorker(QThread):
                 tot = np.nansum(list(corr.values()))
                 if tot == 0:
                     feat_imp = {}
+                        corr[col] = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
+                    except Exception:
+                        corr[col] = 0.0
+                tot = sum(corr.values())
+                if tot == 0:
+                    feat_imp = {col: 0.0 for col in names[1:]}
                 else:
                     feat_imp = {k: (v / tot) * 100 for k, v in corr.items()}
 

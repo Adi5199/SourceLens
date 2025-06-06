@@ -252,6 +252,9 @@ class MainWindow(QMainWindow):
         else:
             self.plot_feature_importance()
         self.plot_predictions(); self.plot_indicators()
+        if not self.feature_importance:
+            self.status_text.appendPlainText("Warning: Feature importance unavailable.")
+        self.plot_predictions(); self.plot_feature_importance(); self.plot_indicators()
 
     def plot_predictions(self):
         if self.data is None or self.preds_open is None: return
