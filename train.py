@@ -218,7 +218,6 @@ class TrainWorker(QThread):
                     try:
                         val = abs(
                             np.corrcoef(dataset[:, i], dataset[:, target_col])[0, 1]
-                            np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1]
                         )
                         if np.isnan(val):
                             val = 0.0
