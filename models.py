@@ -10,7 +10,7 @@ from utils import load_config
 
 config = load_config()
 
-def create_transformer_model(input_shape, output_dim=1):
+def create_transformer_model(input_shape, output_dim=1, lr=None):
     inputs = Input(shape=input_shape)
     x = Dense(input_shape[-1])(inputs)
     attn = MultiHeadAttention(num_heads=config["model_params"]["transformer"]["num_heads"],
@@ -22,11 +22,11 @@ def create_transformer_model(input_shape, output_dim=1):
     x = GlobalAveragePooling1D()(x)
     outputs = Dense(output_dim)(x)
     model = Model(inputs, outputs)
-    model.compile(optimizer=Adam(config["model_params"]["optimizer"]["learning_rate"]),
-                  loss="mse")
+    lr = lr or config["model_params"]["optimizer"]["learning_rate"]
+    model.compile(optimizer=Adam(lr), loss="mse")
     return model
 
-def create_temporal_fusion_model(input_shape, output_dim=1):
+def create_temporal_fusion_model(input_shape, output_dim=1, lr=None):
     inputs = Input(shape=input_shape)
     # LSTM branch
     lstm = Bidirectional(LSTM(config["model_params"]["temporal_fusion"]["lstm_units"][0],
@@ -69,11 +69,11 @@ def create_temporal_fusion_model(input_shape, output_dim=1):
     outputs = Dense(output_dim)(x)
 
     model = Model(inputs, outputs)
-    model.compile(optimizer=Adam(config["model_params"]["optimizer"]["learning_rate"]),
-                  loss="mse")
+    lr = lr or config["model_params"]["optimizer"]["learning_rate"]
+    model.compile(optimizer=Adam(lr), loss="mse")
     return model
 
-def create_lightweight_model(input_shape, output_dim=1):
+def create_lightweight_model(input_shape, output_dim=1, lr=None):
     inputs = Input(shape=input_shape)
     x = LSTM(config["model_params"]["lightweight"]["lstm_units"][0],
              return_sequences=True)(inputs)
@@ -82,20 +82,20 @@ def create_lightweight_model(input_shape, output_dim=1):
     x = Dense(16, activation="relu")(x)
     outputs = Dense(output_dim)(x)
     model = Model(inputs, outputs)
-    model.compile(optimizer=Adam(config["model_params"]["optimizer"]["learning_rate"]),
-                  loss="mse")
+    lr = lr or config["model_params"]["optimizer"]["learning_rate"]
+    model.compile(optimizer=Adam(lr), loss="mse")
     return model
 
-def create_ensemble_model(input_shape, model_type="ensemble", n_models=3, output_dim=1):
+def create_ensemble_model(input_shape, model_type="ensemble", n_models=3, output_dim=1, lr=None):
     models = []
     for _ in range(n_models):
         if model_type == "lightweight":
-            m = create_lightweight_model(input_shape, output_dim)
+            m = create_lightweight_model(input_shape, output_dim, lr)
         elif model_type == "transformer":
-            m = create_transformer_model(input_shape, output_dim)
+            m = create_transformer_model(input_shape, output_dim, lr)
         elif model_type == "single":
-            m = create_temporal_fusion_model(input_shape, output_dim)
+            m = create_temporal_fusion_model(input_shape, output_dim, lr)
         else:
-            m = create_temporal_fusion_model(input_shape, output_dim)
+            m = create_temporal_fusion_model(input_shape, output_dim, lr)
         models.append(m)
     return models
