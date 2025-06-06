@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (
     QGraphicsDropShadowEffect
 )
 from PyQt5.QtGui import QColor
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QEvent
 import matplotlib.pyplot as plt
 plt.style.use("dark_background")
 import matplotlib.dates as mdates
@@ -43,6 +43,7 @@ class MainWindow(QMainWindow):
         self.preds_open = None
         self.preds_close = None
         self.feature_importance = None
+        self._effects = {}
 
         self._init_ui()
 
@@ -51,7 +52,13 @@ class MainWindow(QMainWindow):
             blurRadius=8, xOffset=0, yOffset=2, color=QColor(0, 0, 0, 150)
         )
         widget.setGraphicsEffect(effect)
-        widget.enabledChanged.connect(lambda e: effect.setEnabled(e))
+        self._effects[widget] = effect
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.EnabledChange and obj in self._effects:
+            self._effects[obj].setEnabled(obj.isEnabled())
+        return super().eventFilter(obj, event)
 
     def _create_menu(self):
         menu = self.menuBar()
