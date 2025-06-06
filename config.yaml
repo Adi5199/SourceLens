@@ -33,6 +33,9 @@ training:
   factor_reduce_lr: 0.5
   min_lr: 1e-5
   train_split: 0.8
+  cross_val_splits: 3
+  hyperparam_trials: 0
+  ensemble_size: 3
   uncertainty_samples: 50
   shap_background_size: 20
   time_steps: 60

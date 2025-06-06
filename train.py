@@ -2,6 +2,7 @@ import numpy as np
 from PyQt5.QtCore import QThread, pyqtSignal
 from sklearn.preprocessing import RobustScaler
 from sklearn.metrics import mean_squared_error, mean_absolute_error, mean_absolute_percentage_error
+from sklearn.model_selection import TimeSeriesSplit
 from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
 import shap
 import warnings
@@ -9,6 +10,7 @@ import warnings
 from models import (
     create_transformer_model,
     create_lightweight_model,
+    create_temporal_fusion_model,
     create_ensemble_model
 )
 from utils import logger, load_config
@@ -34,7 +36,8 @@ class TrainWorker(QThread):
 
     def __init__(self, data, forecast_days,
                  model_type="ensemble", time_steps=None,
-                 epochs=None, ensemble_size=None, uncertainty_samples=None):
+                 epochs=None, ensemble_size=None, uncertainty_samples=None,
+                 cross_validate=False, tune_trials=0):
         super().__init__()
         self.data = data
         self.forecast_days = forecast_days
@@ -43,6 +46,8 @@ class TrainWorker(QThread):
         self.epochs = epochs or tr["default_epochs"]
         self.ensemble_size = ensemble_size or tr.get("ensemble_size", 3)
         self.uncertainty_samples = uncertainty_samples or tr.get("uncertainty_samples", 50)
+        self.cross_validate = cross_validate
+        self.tune_trials = tune_trials or tr.get("hyperparam_trials", 0)
 
     def run(self):
         try:
@@ -73,22 +78,67 @@ class TrainWorker(QThread):
             self.progress.emit(20)
 
             # Model factory
-            def build_model():
+            def build_models(lr=None):
                 if self.model_type == "transformer":
-                    return create_transformer_model((self.time_steps, scaled.shape[1]), 1)
+                    return [create_transformer_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 if self.model_type == "lightweight":
-                    return create_lightweight_model((self.time_steps, scaled.shape[1]), 1)
+                    return [create_lightweight_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 if self.model_type == "single":
-                    return create_ensemble_model((self.time_steps, scaled.shape[1]), "single", 1)[0]
+                    return [create_temporal_fusion_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 # ensemble
-                return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, self.ensemble_size)[0]
+                return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, self.ensemble_size, 1, lr)
 
-            model_open = build_model()
-            model_close = build_model()
             callbacks = [
                 EarlyStopping(monitor="val_loss", patience=tr["patience_early_stopping"], restore_best_weights=True),
                 ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"])
             ]
+
+            def cross_validate_lr(lr):
+                cv = TimeSeriesSplit(n_splits=tr.get("cross_val_splits", 3))
+                scores = []
+                for train_idx, val_idx in cv.split(X):
+                    X_tr, X_va = X[train_idx], X[val_idx]
+                    yo_tr, yo_va = y_o[train_idx], y_o[val_idx]
+                    yc_tr, yc_va = y_c[train_idx], y_c[val_idx]
+                    mo = build_models(lr)
+                    mc = build_models(lr)
+                    for m in mo:
+                        m.fit(X_tr, yo_tr, validation_data=(X_va, yo_va),
+                              epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
+                    for m in mc:
+                        m.fit(X_tr, yc_tr, validation_data=(X_va, yc_va),
+                              epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
+                    po = np.mean([m.predict(X_va).flatten() for m in mo], axis=0)
+                    pc = np.mean([m.predict(X_va).flatten() for m in mc], axis=0)
+                    tmp = np.zeros((len(po), scaled.shape[1]))
+                    tmp[:, open_idx] = po
+                    tmp[:, close_idx] = pc
+                    inv_o = scaler.inverse_transform(tmp)[:, open_idx]
+                    inv_c = scaler.inverse_transform(tmp)[:, close_idx]
+                    tmp_true = np.zeros_like(tmp)
+                    tmp_true[:, open_idx] = yo_va
+                    tmp_true[:, close_idx] = yc_va
+                    true_o = scaler.inverse_transform(tmp_true)[:, open_idx]
+                    true_c = scaler.inverse_transform(tmp_true)[:, close_idx]
+                    mape_o = mean_absolute_percentage_error(true_o, inv_o) * 100
+                    mape_c = mean_absolute_percentage_error(true_c, inv_c) * 100
+                    scores.append((mape_o + mape_c) / 2)
+                return np.mean(scores)
+
+            best_lr = config["model_params"]["optimizer"]["learning_rate"]
+            if self.tune_trials:
+                lr_candidates = np.random.uniform(1e-4, 5e-3, self.tune_trials)
+                best_score = float("inf")
+                for lr in lr_candidates:
+                    score = cross_validate_lr(lr)
+                    if score < best_score:
+                        best_score = score
+                        best_lr = lr
+            elif self.cross_validate:
+                cross_validate_lr(best_lr)
+
+            models_open = build_models(best_lr)
+            models_close = build_models(best_lr)
 
             # Split train/val
             split = int(len(X) * tr["train_split"])
@@ -96,17 +146,18 @@ class TrainWorker(QThread):
             yo_train, yo_val = y_o[:split], y_o[split:]
             yc_train, yc_val = y_c[:split], y_c[split:]
 
-            # Fit models
-            model_open.fit(X_train, yo_train, validation_data=(X_val, yo_val),
-                           epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
+            for m in models_open:
+                m.fit(X_train, yo_train, validation_data=(X_val, yo_val),
+                      epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
             self.progress.emit(50)
-            model_close.fit(X_train, yc_train, validation_data=(X_val, yc_val),
-                            epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
+            for m in models_close:
+                m.fit(X_train, yc_train, validation_data=(X_val, yc_val),
+                      epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
             self.progress.emit(70)
 
             # Validation predictions and inverse transform
-            po_val = model_open.predict(X_val).flatten()
-            pc_val = model_close.predict(X_val).flatten()
+            po_val = np.mean([m.predict(X_val).flatten() for m in models_open], axis=0)
+            pc_val = np.mean([m.predict(X_val).flatten() for m in models_close], axis=0)
             tmp = np.zeros((len(po_val), scaled.shape[1]))
             tmp[:, open_idx] = po_val
             tmp[:, close_idx] = pc_val
@@ -131,8 +182,8 @@ class TrainWorker(QThread):
             fut = []
             seq = scaled[-self.time_steps:].reshape(1, self.time_steps, scaled.shape[1])
             for _ in range(self.forecast_days):
-                fo = model_open.predict(seq)[0,0]
-                fc = model_close.predict(seq)[0,0]
+                fo = np.mean([m.predict(seq)[0,0] for m in models_open])
+                fc = np.mean([m.predict(seq)[0,0] for m in models_close])
                 fut.append((fo, fc))
                 newrow = seq[0,-1].copy()
                 newrow[open_idx], newrow[close_idx] = fo, fc
@@ -149,7 +200,7 @@ class TrainWorker(QThread):
             # Feature importance via SHAP or fallback
             try:
                 bg = X_train[np.random.choice(len(X_train), tr["shap_background_size"], replace=False)]
-                expl = shap.GradientExplainer(model_open, bg)
+                expl = shap.GradientExplainer(models_open[0], bg)
                 sv = expl.shap_values(X_val[:50])
                 imp = np.abs(sv[0]).mean((0,1))
                 tot = imp.sum()
@@ -212,41 +263,43 @@ class TestWorker(QThread):
             yo_train, yo_test = yo[:-1], yo[-1]
             yc_train, yc_test = yc[:-1], yc[-1]
 
-            def build_model():
+            def build_models(lr=None):
                 if self.model_type == "transformer":
-                    return create_transformer_model((self.time_steps, scaled.shape[1]), 1)
+                    return [create_transformer_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 if self.model_type == "lightweight":
-                    return create_lightweight_model((self.time_steps, scaled.shape[1]), 1)
+                    return [create_lightweight_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 if self.model_type == "single":
-                    return create_ensemble_model((self.time_steps, scaled.shape[1]), "single", 1)[0]
-                return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, tr.get("ensemble_size", 3))[0]
+                    return [create_temporal_fusion_model((self.time_steps, scaled.shape[1]), 1, lr)]
+                return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, tr.get("ensemble_size", 3), 1, lr)
 
-            model_open = build_model()
-            model_close = build_model()
+            models_open = build_models()
+            models_close = build_models()
             callbacks = [
                 EarlyStopping(monitor="val_loss", patience=tr["patience_early_stopping"], restore_best_weights=True),
                 ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"])
             ]
-            model_open.fit(
-                X_train, yo_train,
-                validation_split=tr["val_split"],
-                epochs=self.epochs,
-                batch_size=tr["batch_size"],
-                callbacks=callbacks,
-                verbose=0
-            )
-            model_close.fit(
-                X_train, yc_train,
-                validation_split=tr["val_split"],
-                epochs=self.epochs,
-                batch_size=tr["batch_size"],
-                callbacks=callbacks,
-                verbose=0
-            )
+            for m in models_open:
+                m.fit(
+                    X_train, yo_train,
+                    validation_split=tr["val_split"],
+                    epochs=self.epochs,
+                    batch_size=tr["batch_size"],
+                    callbacks=callbacks,
+                    verbose=0
+                )
+            for m in models_close:
+                m.fit(
+                    X_train, yc_train,
+                    validation_split=tr["val_split"],
+                    epochs=self.epochs,
+                    batch_size=tr["batch_size"],
+                    callbacks=callbacks,
+                    verbose=0
+                )
             self.progress.emit(60)
 
-            pred_o = model_open.predict(X_test)[0, 0]
-            pred_c = model_close.predict(X_test)[0, 0]
+            pred_o = np.mean([m.predict(X_test)[0, 0] for m in models_open])
+            pred_c = np.mean([m.predict(X_test)[0, 0] for m in models_close])
             tmp = np.zeros((1, scaled.shape[1]))
             tmp[0, open_idx] = pred_o
             tmp[0, close_idx] = pred_c

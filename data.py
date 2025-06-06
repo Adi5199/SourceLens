@@ -92,4 +92,13 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     df["Open_Pct_Change"] = df["Open"].pct_change()
     df["Open_Close_Diff"] = df["Open"] - df["Close"]
 
+    # Additional engineered features
+    df["High_Low_Pct"] = (df["High"] - df["Low"]) / df["Close"]
+    df["Open_Close_Pct"] = (df["Close"] - df["Open"]) / df["Open"]
+    df["Volatility_5"] = df["Returns"].rolling(5).std()
+    df["Volume_MA5"] = df["Volume"].rolling(5).mean()
+    dow = df.index.dayofweek
+    df["DOW_Sin"] = np.sin(2 * np.pi * dow / 6)
+    df["DOW_Cos"] = np.cos(2 * np.pi * dow / 6)
+
     return df.dropna()
