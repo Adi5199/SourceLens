@@ -210,23 +210,22 @@ class TrainWorker(QThread):
                 tot = imp.sum()
                 feat_imp = {names[i]: (imp[i]/tot)*100 for i in range(len(names))}
             except Exception as e:
-                logger.warning(f"SHAP failed ({e}); falling back to correlations")
+                logger.warning(
+                    f"SHAP failed ({e}); falling back to correlations"
+                )
                 corr = {}
                 for i, col in enumerate(names[1:], start=1):
                     try:
-                        val = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
+                        val = abs(
+                            np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1]
+                        )
                         if np.isnan(val):
                             val = 0.0
                     except Exception:
                         val = 0.0
                     corr[col] = val
+
                 tot = np.nansum(list(corr.values()))
-                if tot == 0:
-                    feat_imp = {}
-                        corr[col] = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
-                    except Exception:
-                        corr[col] = 0.0
-                tot = sum(corr.values())
                 if tot == 0:
                     feat_imp = {col: 0.0 for col in names[1:]}
                 else:
