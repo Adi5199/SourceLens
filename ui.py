@@ -93,7 +93,7 @@ class MainWindow(QMainWindow):
         self.market_checkbox = QCheckBox("Include Market Data")
         self.market_checkbox.setToolTip("Adds market indices as features")
         row2.addWidget(self.market_checkbox)
-        self.model_combo = QComboBox(); self.model_combo.addItems(["Ensemble","Single","Lightweight","Transformer"])
+        self.model_combo = QComboBox(); self.model_combo.addItems(["Ensemble","Single","Lightweight","Transformer","NBeats"])
         self.model_combo.setToolTip("Model architecture")
         row2.addWidget(QLabel("Model:")); row2.addWidget(self.model_combo)
         self.epochs_slider = QSlider(Qt.Horizontal); self.epochs_slider.setMinimum(10); self.epochs_slider.setMaximum(100)

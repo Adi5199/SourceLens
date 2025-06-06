@@ -6,7 +6,9 @@ from ta.momentum import RSIIndicator
 from ta.trend import MACD, ADXIndicator, CCIIndicator
 from ta.volume import OnBalanceVolumeIndicator
 from PyQt5.QtCore import QThread, pyqtSignal
+from pandas_datareader import data as pdr
 from utils import load_config
+from sentiment import fetch_sentiment
 
 config = load_config()
 MARKET_SYMBOL = config.get("market", {}).get("index_symbol", "^GSPC")
@@ -47,6 +49,36 @@ class FetchWorker(QThread):
                         market.columns = market.columns.get_level_values(0)
                     market_close = pd.to_numeric(market["Close"], errors="coerce")
                     df = df.join(market_close.rename("Market_Close"), how="left")
+
+            # Fundamental data as constant columns
+            try:
+                ticker = yf.Ticker(self.ticker)
+                info = ticker.info
+                fundamentals = {
+                    "TrailingPE": info.get("trailingPE"),
+                    "ForwardPE": info.get("forwardPE"),
+                    "PriceToBook": info.get("priceToBook"),
+                    "TrailingEPS": info.get("trailingEps"),
+                }
+                for k, v in fundamentals.items():
+                    df[k] = float(v) if v is not None else np.nan
+            except Exception as e:
+                self.error.emit(f"Fundamental fetch failed: {e}")
+
+            # Macro data from FRED (10y Treasury)
+            try:
+                macro = pdr.DataReader("DGS10", "fred", df.index.min(), df.index.max())
+                macro.rename(columns={"DGS10": "Rate10Y"}, inplace=True)
+                df = df.join(macro["Rate10Y"], how="left")
+            except Exception as e:
+                self.error.emit(f"Macro data fetch failed: {e}")
+
+            # Sentiment data
+            try:
+                sent = fetch_sentiment(self.ticker, df.index.min(), df.index.max())
+                df = df.join(sent, how="left")
+            except Exception as e:
+                self.error.emit(f"Sentiment fetch failed: {e}")
             self.progress.emit(50)
             feats = compute_features(df)
             self.progress.emit(100)
@@ -100,10 +132,11 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     obv = OnBalanceVolumeIndicator(close=df["Close"], volume=df["Volume"])
     df["OBV"] = obv.on_balance_volume()
 
-    df["Rolling_Std_20"] = df["Close"].rolling(20).std()
+    vwap_w = config["feature_engineering"].get("vwap_window", 20)
+    df[f"Rolling_Std_{vwap_w}"] = df["Close"].rolling(vwap_w).std()
     df["Close_Lag1"] = df["Close"].shift(1)
     df["Momentum_5"] = df["Close"] - df["Close"].shift(5)
-    df["VWAP_20"] = (df["Close"] * df["Volume"]).rolling(20).sum() / df["Volume"].rolling(20).sum()
+    df[f"VWAP_{vwap_w}"] = (df["Close"] * df["Volume"]).rolling(vwap_w).sum() / df["Volume"].rolling(vwap_w).sum()
 
     # Features based on the Open column
     df["Open_Lag1"] = df["Open"].shift(1)

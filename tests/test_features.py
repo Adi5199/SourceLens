@@ -24,4 +24,8 @@ def test_compute_features_basic():
     assert "RSI14" in feats.columns
     assert "SMA5" in feats.columns
     assert "Open_Lag1" in feats.columns
+    from utils import load_config
+    cfg = load_config()
+    vw = cfg["feature_engineering"]["vwap_window"]
+    assert f"VWAP_{vw}" in feats.columns
 

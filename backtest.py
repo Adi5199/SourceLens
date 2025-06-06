@@ -34,3 +34,21 @@ def run_backtest(
         "Turnover": pf.turnover(),
     }
     return metrics
+
+
+def run_signal_backtest(close_series: pd.Series, signal: pd.Series, init_cash: float = 100_000) -> dict:
+    """Backtest long-only trades based on a signal series of 0/1."""
+    if not isinstance(close_series.index, pd.DatetimeIndex):
+        close_series.index = pd.DatetimeIndex(close_series.index)
+    signal = signal.reindex(close_series.index).fillna(0)
+    entries = signal > 0
+    exits = signal.shift(1, fill_value=0) > 0
+    pf = vbt.Portfolio.from_signals(close_series, entries, exits, init_cash=init_cash)
+    freq = pd.infer_freq(close_series.index) or "B"
+    metrics = {
+        "Sharpe": pf.sharpe_ratio(freq=freq),
+        "Sortino": pf.sortino_ratio(freq=freq),
+        "Max Drawdown": pf.max_drawdown(),
+        "Turnover": pf.turnover(),
+    }
+    return metrics

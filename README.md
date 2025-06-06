@@ -33,7 +33,9 @@ If a library such as `pandas` is missing the tests will be skipped.
 
 
 The color palette used by the UI can be customised via `config.yaml` under
-`plotting.theme`.
+`plotting.theme`. The sentiment fetcher reads its base URL from
+`sentiment.api_url` in the configuration so you can point it to your preferred
+service.
 
 ## UI Styling
 
@@ -66,7 +68,9 @@ The project intentionally keeps the training loop simple. Recent updates add
 optional walk‑forward cross‑validation, a lightweight random search over the
 learning rate and richer feature engineering. An ensemble of models can also be
 trained for more robust forecasts. When enabled via the configuration, these
-steps typically yield lower error rates compared to a single hold‑out split.
+steps typically yield lower error rates compared to a single hold‑out split. A
+new **N‑BEATS** architecture can be selected in the UI for additional model
+flexibility.
 
 The GUI now features a modern dark theme inspired by uiverse.io snippets. When
 `style.qss` is present in the working directory it will be loaded automatically.
