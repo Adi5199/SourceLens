@@ -6,20 +6,21 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QPlainTextEdit, QMessageBox,
     QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox, QStatusBar,
-    QGraphicsDropShadowEffect
+    QFileDialog, QGraphicsDropShadowEffect
 )
 from PyQt5.QtGui import QColor
 from PyQt5.QtCore import Qt, QEvent
+from PyQt5.QtWebEngineWidgets import QWebEngineView
 import matplotlib.pyplot as plt
 plt.style.use("dark_background")
 import matplotlib.dates as mdates
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
+import plotly.graph_objects as go
+import plotly.io as pio
 
 from utils import colors, stylize, load_config
 from data import FetchWorker
 from train import TrainWorker, TestWorker
-from backtest import run_backtest
 
 config = load_config()
 
@@ -63,7 +64,7 @@ class MainWindow(QMainWindow):
     def _create_menu(self):
         menu = self.menuBar()
         file_menu = menu.addMenu("File")
-        file_menu.addAction("Export Chart...")
+        file_menu.addAction("Export Chart...", self.export_chart)
         file_menu.addAction("Exit", self.close)
         help_menu = menu.addMenu("Help")
         help_menu.addAction("About")
@@ -122,11 +123,11 @@ class MainWindow(QMainWindow):
 
         # Tabs
         self.tabs = QTabWidget()
-        # Price tab
-        self.price_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
-        self.price_canvas = FigureCanvas(self.price_fig)
+        # Price tab with Plotly
+        self.price_plot = go.Figure()
+        self.price_view = QWebEngineView()
         price_tab = QWidget(); pl = QVBoxLayout(price_tab)
-        pl.addWidget(self.price_canvas); pl.addWidget(NavigationToolbar(self.price_canvas,self))
+        pl.addWidget(self.price_view)
         self.tabs.addTab(price_tab, "Price")
         # Tech tab
         self.tech_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
@@ -171,26 +172,8 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self.fetch_button.setEnabled(True); self.train_button.setEnabled(True); self.test_button.setEnabled(True)
-        self.plot_historical_data()
+        self.plot_price_plotly()
         self.plot_indicators()
-
-    def plot_historical_data(self):
-        if self.data is None: return
-        self.price_fig.clear()
-        ax1 = self.price_fig.add_subplot(211)
-        stylize(ax1)
-        ax1.plot(self.data.index, self.data['Close'], color=colors['historical_line'])
-        ax1.set_title("Close Price")
-        ax1.xaxis.set_major_locator(mdates.MonthLocator(1)); ax1.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
-        plt.setp(ax1.get_xticklabels(), rotation=45, ha='right')
-        ax2 = self.price_fig.add_subplot(212, sharex=ax1)
-        stylize(ax2)
-        vols = self.data['Volume']; cols = [colors['profit_positive'] if i==0 or vols.iat[i]>vols.iat[i-1] else colors['profit_negative'] for i in range(len(vols))]
-        ax2.bar(self.data.index, vols, color=cols, alpha=0.7)
-        ax2.set_title("Volume")
-        ax2.xaxis.set_major_locator(mdates.MonthLocator(1)); ax2.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
-        plt.setp(ax2.get_xticklabels(), rotation=45, ha='right')
-        self.price_fig.tight_layout(); self.price_canvas.draw()
 
     def plot_indicators(self):
         if self.data is None:
@@ -251,28 +234,71 @@ class MainWindow(QMainWindow):
             self.status_text.appendPlainText("Warning: Feature importance unavailable.")
         else:
             self.plot_feature_importance()
-        self.plot_predictions(); self.plot_indicators()
-        if not self.feature_importance:
-            self.status_text.appendPlainText("Warning: Feature importance unavailable.")
-        self.plot_predictions(); self.plot_feature_importance(); self.plot_indicators()
+        self.plot_price_plotly()
+        self.plot_indicators()
 
-    def plot_predictions(self):
-        if self.data is None or self.preds_open is None: return
-        self.price_fig.clear()
-        ax = self.price_fig.add_subplot(111); stylize(ax)
-        hist = self.data['Close'].values[-config["training"]["time_steps"]:]
-        dates = self.data.index[-config["training"]["time_steps"]:]
-        ax.plot(dates, hist, label="History", color=colors['historical_line'])
-        ax.xaxis.set_major_locator(mdates.MonthLocator(1)); ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
-        plt.setp(ax.get_xticklabels(), rotation=45, ha='right')
-        last = self.data.index[-1]
-        fdates = [last + dt.timedelta(days=i+1) for i in range(len(self.preds_open))]
-        ax.plot(fdates, self.preds_open, label="Open", linestyle=":", color=colors['prediction_line'])
-        ax.plot(fdates, self.preds_close, label="Close", linestyle="--", color=colors['prediction_line'])
-        metrics = run_backtest(pd.Series(hist, index=dates))
-        txt = "  ".join(f"{k}: {metrics[k]:.2f}" for k in metrics)
-        ax.text(0.02,0.98, txt, transform=ax.transAxes, va='top', bbox=dict(facecolor='white',alpha=0.8))
-        ax.legend(); self.price_fig.tight_layout(); self.price_canvas.draw()
+    def plot_price_plotly(self):
+        if self.data is None:
+            return
+        df = self.data
+        fig = go.Figure()
+        fig.add_trace(
+            go.Candlestick(
+                x=df.index,
+                open=df["Open"],
+                high=df["High"],
+                low=df["Low"],
+                close=df["Close"],
+                name="Price",
+                increasing_line_color=colors["profit_positive"],
+                decreasing_line_color=colors["profit_negative"],
+            )
+        )
+        fig.add_trace(
+            go.Bar(
+                x=df.index,
+                y=df["Volume"],
+                marker_color=colors["profit_positive"],
+                opacity=0.3,
+                name="Volume",
+                yaxis="y2",
+            )
+        )
+        if self.preds_open is not None:
+            last = df.index[-1]
+            fdates = [last + dt.timedelta(days=i + 1) for i in range(len(self.preds_open))]
+            fig.add_trace(
+                go.Scatter(
+                    x=fdates,
+                    y=self.preds_open,
+                    mode="lines",
+                    name="Pred Open",
+                    line=dict(color=colors["prediction_line"], dash="dot"),
+                )
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=fdates,
+                    y=self.preds_close,
+                    mode="lines",
+                    name="Pred Close",
+                    line=dict(color=colors["prediction_line"]),
+                )
+            )
+        fig.update_layout(
+            xaxis=dict(title="Date", showgrid=False),
+            yaxis=dict(title="Price", side="left", showgrid=False),
+            yaxis2=dict(title="Volume", overlaying="y", side="right", showgrid=False),
+            plot_bgcolor=colors["bg"],
+            paper_bgcolor=colors["bg"],
+            font=dict(color=colors["fg"]),
+            legend=dict(orientation="h"),
+            hovermode="x unified",
+            height=600,
+        )
+        self.price_plot = fig
+        html = pio.to_html(fig, include_plotlyjs="cdn", full_html=False)
+        self.price_view.setHtml(html)
 
     def plot_feature_importance(self):
         if not self.feature_importance: return
@@ -317,11 +343,41 @@ class MainWindow(QMainWindow):
         self.test_button.setEnabled(True)
         self.progress_bar.setValue(0)
 
+    def export_chart(self):
+        idx = self.tabs.currentIndex()
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Chart",
+            "chart.png" if idx else "chart.html",
+            "PNG Files (*.png);;HTML Files (*.html);;All Files (*)",
+        )
+        if not path:
+            return
+        try:
+            if idx == 0:
+                if path.lower().endswith(".html"):
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(pio.to_html(self.price_plot, include_plotlyjs="cdn"))
+                else:
+                    try:
+                        pio.write_image(self.price_plot, path)
+                    except ValueError as ve:
+                        raise RuntimeError(
+                            "Image export requires the 'kaleido' package"
+                        ) from ve
+            else:
+                fig = self.tech_fig if idx == 1 else self.feat_fig
+                fig.savefig(path)
+        except Exception as e:
+            QMessageBox.warning(self, "Export Failed", str(e))
+
     def reset(self):
         if QMessageBox.question(self, "Confirm", "Clear all data?") != QMessageBox.Yes:
             return
         self.data = None; self.preds_open = None; self.preds_close = None; self.feature_importance = None
-        for fig,canv in [(self.price_fig,self.price_canvas),(self.tech_fig,self.tech_canvas),(self.feat_fig,self.feat_canvas)]:
+        self.price_plot = go.Figure()
+        self.price_view.setHtml("")
+        for fig, canv in [(self.tech_fig, self.tech_canvas), (self.feat_fig, self.feat_canvas)]:
             fig.clear(); canv.draw()
         self.fetch_button.setEnabled(True); self.train_button.setEnabled(False); self.test_button.setEnabled(False)
         self.progress_bar.setValue(0); self.status_text.clear()

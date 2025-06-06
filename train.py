@@ -36,7 +36,7 @@ class TrainWorker(QThread):
 
     def __init__(self, data, forecast_days,
                  model_type="ensemble", time_steps=None,
-                 epochs=None, ensemble_size=None, uncertainty_samples=None,
+                 epochs=None, ensemble_size=None,
                  cross_validate=False, tune_trials=0):
         super().__init__()
         self.data = data
@@ -45,7 +45,6 @@ class TrainWorker(QThread):
         self.time_steps = time_steps or tr["time_steps"]
         self.epochs = epochs or tr["default_epochs"]
         self.ensemble_size = ensemble_size or tr.get("ensemble_size", 3)
-        self.uncertainty_samples = uncertainty_samples or tr.get("uncertainty_samples", 50)
         self.cross_validate = cross_validate
         self.tune_trials = tune_trials or tr.get("hyperparam_trials", 0)
 
@@ -210,23 +209,23 @@ class TrainWorker(QThread):
                 tot = imp.sum()
                 feat_imp = {names[i]: (imp[i]/tot)*100 for i in range(len(names))}
             except Exception as e:
-                logger.warning(f"SHAP failed ({e}); falling back to correlations")
+                logger.warning(
+                    f"SHAP failed ({e}); falling back to correlations"
+                )
                 corr = {}
+                target_col = open_idx if 0 <= open_idx < dataset.shape[1] else 0
                 for i, col in enumerate(names[1:], start=1):
                     try:
-                        val = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
+                        val = abs(
+                            np.corrcoef(dataset[:, i], dataset[:, target_col])[0, 1]
+                        )
                         if np.isnan(val):
                             val = 0.0
                     except Exception:
                         val = 0.0
                     corr[col] = val
+
                 tot = np.nansum(list(corr.values()))
-                if tot == 0:
-                    feat_imp = {}
-                        corr[col] = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
-                    except Exception:
-                        corr[col] = 0.0
-                tot = sum(corr.values())
                 if tot == 0:
                     feat_imp = {col: 0.0 for col in names[1:]}
                 else:
