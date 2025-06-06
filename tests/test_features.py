@@ -1,6 +1,10 @@
 import os
 import sys
-import pandas as pd
+import pytest
+try:
+    import pandas as pd
+except ModuleNotFoundError:
+    pytest.skip("pandas not installed", allow_module_level=True)
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 from data import compute_features
