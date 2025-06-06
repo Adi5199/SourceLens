@@ -365,6 +365,7 @@ class MainWindow(QMainWindow):
                         raise RuntimeError(
                             "Image export requires the 'kaleido' package"
                         ) from ve
+                    pio.write_image(self.price_plot, path)
             else:
                 fig = self.tech_fig if idx == 1 else self.feat_fig
                 fig.savefig(path)
