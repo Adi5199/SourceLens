@@ -10,5 +10,8 @@ seaborn>=0.12.0
 scikit-learn>=1.1.0
 pyyaml>=6.0
 vectorbt>=0.23.0
+plotly>=5.0
+PyQtWebEngine>=5.15
+kaleido>=0.2.1
 
 pytest>=7.0
