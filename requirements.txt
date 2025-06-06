@@ -14,3 +14,6 @@ plotly>=5.0
 PyQtWebEngine==5.15.9
 kaleido>=0.2.1
 pytest>=7.0
+keras-tuner>=1.3.5
+pandas-datareader>=0.10
+requests>=2.31

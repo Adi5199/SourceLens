@@ -1,9 +1,15 @@
 import numpy as np
+import os
+import pandas as pd
+import tensorflow as tf
 from PyQt5.QtCore import QThread, pyqtSignal
 from sklearn.preprocessing import RobustScaler
 from sklearn.metrics import mean_squared_error, mean_absolute_error, mean_absolute_percentage_error
 from sklearn.model_selection import TimeSeriesSplit
 from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
+from tensorflow.keras.optimizers import Adam, SGD
+from tensorflow.keras.layers import Input, LSTM, Dropout, Dense
+import keras_tuner as kt
 import shap
 import warnings
 
@@ -11,7 +17,8 @@ from models import (
     create_transformer_model,
     create_lightweight_model,
     create_temporal_fusion_model,
-    create_ensemble_model
+    create_ensemble_model,
+    create_nbeats_model
 )
 from utils import logger, load_config
 
@@ -84,6 +91,8 @@ class TrainWorker(QThread):
                     return [create_lightweight_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 if self.model_type == "single":
                     return [create_temporal_fusion_model((self.time_steps, scaled.shape[1]), 1, lr)]
+                if self.model_type == "nbeats":
+                    return [create_nbeats_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 # ensemble
                 return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, self.ensemble_size, 1, lr)
 
@@ -92,10 +101,28 @@ class TrainWorker(QThread):
                 ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"])
             ]
 
+            def save_model_list(models, prefix):
+                os.makedirs("saved_models", exist_ok=True)
+                for i, m in enumerate(models):
+                    path = os.path.join("saved_models", f"{prefix}_{i}.h5")
+                    try:
+                        m.save(path, include_optimizer=False)
+                    except Exception as e:
+                        logger.warning(f"Failed to save model {path}: {e}")
+
+            def walk_forward_split(X, n_splits=3):
+                step = len(X) // (n_splits + 1)
+                for i in range(n_splits):
+                    train_end = step * (i + 1)
+                    val_end = train_end + step
+                    train_idx = np.arange(0, train_end)
+                    val_idx = np.arange(train_end, min(val_end, len(X)))
+                    yield train_idx, val_idx
+
             def cross_validate_lr(lr, base_prog=20, prog_span=10):
-                cv = TimeSeriesSplit(n_splits=tr.get("cross_val_splits", 3))
+                cv = walk_forward_split(X, n_splits=tr.get("cross_val_splits", 3))
                 scores = []
-                for fold, (train_idx, val_idx) in enumerate(cv.split(X), start=1):
+                for fold, (train_idx, val_idx) in enumerate(cv, start=1):
                     X_tr, X_va = X[train_idx], X[val_idx]
                     yo_tr, yo_va = y_o[train_idx], y_o[val_idx]
                     yc_tr, yc_va = y_c[train_idx], y_c[val_idx]
@@ -122,19 +149,39 @@ class TrainWorker(QThread):
                     mape_o = mean_absolute_percentage_error(true_o, inv_o) * 100
                     mape_c = mean_absolute_percentage_error(true_c, inv_c) * 100
                     scores.append((mape_o + mape_c) / 2)
-                    self.progress.emit(base_prog + int((fold/cv.n_splits)*prog_span))
+                    n_splits = tr.get("cross_val_splits", 3)
+                    self.progress.emit(base_prog + int((fold/n_splits)*prog_span))
                 return np.mean(scores)
 
             best_lr = config["model_params"]["optimizer"]["learning_rate"]
             if self.tune_trials:
-                lr_candidates = np.random.uniform(1e-4, 5e-3, self.tune_trials)
-                best_score = float("inf")
-                span = 20 / max(1, self.tune_trials)
-                for i, lr in enumerate(lr_candidates):
-                    score = cross_validate_lr(lr, base_prog=20 + int(i*span), prog_span=int(span))
-                    if score < best_score:
-                        best_score = score
-                        best_lr = lr
+                def tuner_model_builder(hp):
+                    hp_lr = hp.Float("lr", 1e-4, 5e-3, sampling="log")
+                    units1 = hp.Int("units1", 32, 256, step=32)
+                    units2 = hp.Int("units2", 32, 256, step=32)
+                    dropout = hp.Float("dropout", 0.0, 0.5, step=0.1)
+                    opt_choice = hp.Choice("optimizer", ["adam", "sgd"])
+                    inputs = Input(shape=(self.time_steps, scaled.shape[1]))
+                    x = LSTM(units1, return_sequences=True)(inputs)
+                    x = Dropout(dropout)(x)
+                    x = LSTM(units2)(x)
+                    outputs = Dense(1)(x)
+                    model = Model(inputs, outputs)
+                    opt = Adam(hp_lr) if opt_choice == "adam" else SGD(hp_lr)
+                    model.compile(optimizer=opt, loss="mse")
+                    return model
+
+                tuner = kt.RandomSearch(
+                    tuner_model_builder,
+                    objective="val_loss",
+                    max_trials=self.tune_trials,
+                    overwrite=True,
+                    directory="tuner_tmp",
+                    project_name="stock_pred"
+                )
+                tuner.search(X, y_o, validation_split=0.2, epochs=10, verbose=0)
+                best_hp = tuner.get_best_hyperparameters(1)[0]
+                best_lr = best_hp.get("lr")
                 self.progress.emit(40)
             elif self.cross_validate:
                 cross_validate_lr(best_lr, base_prog=20, prog_span=20)
@@ -157,6 +204,10 @@ class TrainWorker(QThread):
                 m.fit(X_train, yc_train, validation_data=(X_val, yc_val),
                       epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
             self.progress.emit(70)
+
+            # Persist models
+            save_model_list(models_open, "open")
+            save_model_list(models_close, "close")
 
             # Validation predictions and inverse transform
             po_val = np.mean([m.predict(X_val).flatten() for m in models_open], axis=0)
@@ -288,6 +339,8 @@ class TestWorker(QThread):
                     return [create_lightweight_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 if self.model_type == "single":
                     return [create_temporal_fusion_model((self.time_steps, scaled.shape[1]), 1, lr)]
+                if self.model_type == "nbeats":
+                    return [create_nbeats_model((self.time_steps, scaled.shape[1]), 1, lr)]
                 return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, tr.get("ensemble_size", 3), 1, lr)
 
             models_open = build_models()
@@ -341,3 +394,23 @@ class TestWorker(QThread):
                                inv_pred_c, inv_true_c, ae_c, re_c)
         except Exception as e:
             self.error.emit(str(e))
+
+
+def monitor_saved_models(data: pd.DataFrame, time_steps: int = tr["time_steps"]):
+    """Load saved models and evaluate on new data."""
+    from pathlib import Path
+    scaler = RobustScaler()
+    scaled = scaler.fit_transform(data.values)
+    X = []
+    for i in range(time_steps, len(scaled)):
+        X.append(scaled[i-time_steps:i])
+    X = np.array(X)
+    results = {}
+    for path in Path("saved_models").glob("*.h5"):
+        try:
+            model = tf.keras.models.load_model(path)
+            pred = model.predict(X)
+            results[path.name] = float(np.mean(pred))
+        except Exception as e:
+            logger.warning(f"Failed to evaluate {path}: {e}")
+    return results

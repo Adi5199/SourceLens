@@ -10,6 +10,22 @@ from utils import load_config
 
 config = load_config()
 
+
+def create_nbeats_model(input_shape, output_dim=1, lr=None):
+    inputs = Input(shape=input_shape)
+    x = inputs
+    for _ in range(config["model_params"].get("nbeats", {}).get("stacks", 2)):
+        block_in = x
+        x = Dense(256, activation="relu")(x)
+        x = Dense(256, activation="relu")(x)
+        backcast = Dense(input_shape[-1])(x)
+        forecast = Dense(output_dim)(x)
+        x = block_in - backcast
+    model = Model(inputs, forecast)
+    lr = lr or config["model_params"]["optimizer"]["learning_rate"]
+    model.compile(optimizer=Adam(lr), loss="mse")
+    return model
+
 def create_transformer_model(input_shape, output_dim=1, lr=None):
     inputs = Input(shape=input_shape)
     x = Dense(input_shape[-1])(inputs)
@@ -95,6 +111,8 @@ def create_ensemble_model(input_shape, model_type="ensemble", n_models=3, output
             m = create_transformer_model(input_shape, output_dim, lr)
         elif model_type == "single":
             m = create_temporal_fusion_model(input_shape, output_dim, lr)
+        elif model_type == "nbeats":
+            m = create_nbeats_model(input_shape, output_dim, lr)
         else:
             m = create_temporal_fusion_model(input_shape, output_dim, lr)
         models.append(m)
