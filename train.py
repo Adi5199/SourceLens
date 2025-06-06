@@ -214,6 +214,15 @@ class TrainWorker(QThread):
                 corr = {}
                 for i, col in enumerate(names[1:], start=1):
                     try:
+                        val = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
+                        if np.isnan(val):
+                            val = 0.0
+                    except Exception:
+                        val = 0.0
+                    corr[col] = val
+                tot = np.nansum(list(corr.values()))
+                if tot == 0:
+                    feat_imp = {}
                         corr[col] = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
                     except Exception:
                         corr[col] = 0.0

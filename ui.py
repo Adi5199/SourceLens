@@ -104,16 +104,12 @@ class MainWindow(QMainWindow):
         # Buttons
         btns = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch Data")
-        self.fetch_button.setStyleSheet(f"background-color:{colors['button_fetch_bg']}")
         self._apply_shadow(self.fetch_button)
         self.train_button = QPushButton("Train & Predict"); self.train_button.setEnabled(False)
-        self.train_button.setStyleSheet(f"background-color:{colors['button_train_bg']}")
         self._apply_shadow(self.train_button)
         self.test_button = QPushButton("Test Accuracy"); self.test_button.setEnabled(False)
-        self.test_button.setStyleSheet(f"background-color:{colors['button_test_bg']}")
         self._apply_shadow(self.test_button)
         self.reset_button = QPushButton("Reset")
-        self.reset_button.setStyleSheet(f"background-color:{colors['button_reset_bg']}")
         self._apply_shadow(self.reset_button)
         btns.addWidget(self.fetch_button); btns.addWidget(self.train_button)
         btns.addWidget(self.test_button); btns.addWidget(self.reset_button)
@@ -126,11 +122,6 @@ class MainWindow(QMainWindow):
 
         # Tabs
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("""
-QTabBar::tab { background:#374151; color:#F9FAFB; padding:8px; }
-QTabBar::tab:selected{ background:#1F2937; }
-QTabWidget::pane{ border:none; }
-""")
         # Price tab
         self.price_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
         self.price_canvas = FigureCanvas(self.price_fig)
@@ -174,6 +165,11 @@ QTabWidget::pane{ border:none; }
         QApplication.restoreOverrideCursor()
         self.data = data
         self.status_text.appendPlainText(f"Fetched {len(data)} rows.")
+        try:
+            latest = data['Close'].iloc[-1]
+            self.status_text.appendPlainText(f"Latest Close: ₹{latest:,.2f}")
+        except Exception:
+            pass
         self.fetch_button.setEnabled(True); self.train_button.setEnabled(True); self.test_button.setEnabled(True)
         self.plot_historical_data()
         self.plot_indicators()
@@ -251,6 +247,11 @@ QTabWidget::pane{ border:none; }
         self.status_text.appendPlainText(f"Next-day Open: ₹{fmt(o[0])}   Close: ₹{fmt(c[0])}")
         self.status_text.appendPlainText(f"Open Err(MAPE): {mape_o:.2f}%   Close Err(MAPE): {mape_c:.2f}%")
         self.train_button.setEnabled(True); self.fetch_button.setEnabled(True); self.test_button.setEnabled(True)
+        if not self.feature_importance or not any(v > 0 for v in self.feature_importance.values()):
+            self.status_text.appendPlainText("Warning: Feature importance unavailable.")
+        else:
+            self.plot_feature_importance()
+        self.plot_predictions(); self.plot_indicators()
         if not self.feature_importance:
             self.status_text.appendPlainText("Warning: Feature importance unavailable.")
         self.plot_predictions(); self.plot_feature_importance(); self.plot_indicators()
