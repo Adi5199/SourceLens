@@ -209,13 +209,22 @@ class TrainWorker(QThread):
                 imp = np.abs(sv[0]).mean((0,1))
                 tot = imp.sum()
                 feat_imp = {names[i]: (imp[i]/tot)*100 for i in range(len(names))}
-            except Exception:
-                logger.warning("SHAP failed")
+            except Exception as e:
+                logger.warning(f"SHAP failed ({e}); falling back to correlations")
                 corr = {}
                 for i, col in enumerate(names[1:], start=1):
-                    corr[col] = abs(np.corrcoef(dataset[:,i], dataset[:,0])[0,1])
-                tot = sum(corr.values())
-                feat_imp = {k: (v/tot)*100 for k,v in corr.items()}
+                    try:
+                        val = abs(np.corrcoef(dataset[:, i], dataset[:, 0])[0, 1])
+                        if np.isnan(val):
+                            val = 0.0
+                    except Exception:
+                        val = 0.0
+                    corr[col] = val
+                tot = np.nansum(list(corr.values()))
+                if tot == 0:
+                    feat_imp = {}
+                else:
+                    feat_imp = {k: (v / tot) * 100 for k, v in corr.items()}
 
             self.progress.emit(100)
             self.finished.emit(

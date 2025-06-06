@@ -104,16 +104,12 @@ class MainWindow(QMainWindow):
         # Buttons
         btns = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch Data")
-        self.fetch_button.setStyleSheet(f"background-color:{colors['button_fetch_bg']}")
         self._apply_shadow(self.fetch_button)
         self.train_button = QPushButton("Train & Predict"); self.train_button.setEnabled(False)
-        self.train_button.setStyleSheet(f"background-color:{colors['button_train_bg']}")
         self._apply_shadow(self.train_button)
         self.test_button = QPushButton("Test Accuracy"); self.test_button.setEnabled(False)
-        self.test_button.setStyleSheet(f"background-color:{colors['button_test_bg']}")
         self._apply_shadow(self.test_button)
         self.reset_button = QPushButton("Reset")
-        self.reset_button.setStyleSheet(f"background-color:{colors['button_reset_bg']}")
         self._apply_shadow(self.reset_button)
         btns.addWidget(self.fetch_button); btns.addWidget(self.train_button)
         btns.addWidget(self.test_button); btns.addWidget(self.reset_button)
@@ -126,11 +122,6 @@ class MainWindow(QMainWindow):
 
         # Tabs
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("""
-QTabBar::tab { background:#374151; color:#F9FAFB; padding:8px; }
-QTabBar::tab:selected{ background:#1F2937; }
-QTabWidget::pane{ border:none; }
-""")
         # Price tab
         self.price_fig = plt.figure(figsize=(10,6), facecolor=colors['bg'], tight_layout=True)
         self.price_canvas = FigureCanvas(self.price_fig)
@@ -174,8 +165,14 @@ QTabWidget::pane{ border:none; }
         QApplication.restoreOverrideCursor()
         self.data = data
         self.status_text.appendPlainText(f"Fetched {len(data)} rows.")
+        try:
+            latest = data['Close'].iloc[-1]
+            self.status_text.appendPlainText(f"Latest Close: ₹{latest:,.2f}")
+        except Exception:
+            pass
         self.fetch_button.setEnabled(True); self.train_button.setEnabled(True); self.test_button.setEnabled(True)
         self.plot_historical_data()
+        self.plot_indicators()
 
     def plot_historical_data(self):
         if self.data is None: return
@@ -194,6 +191,36 @@ QTabWidget::pane{ border:none; }
         ax2.xaxis.set_major_locator(mdates.MonthLocator(1)); ax2.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
         plt.setp(ax2.get_xticklabels(), rotation=45, ha='right')
         self.price_fig.tight_layout(); self.price_canvas.draw()
+
+    def plot_indicators(self):
+        if self.data is None:
+            return
+        self.tech_fig.clear()
+        idx = self.data.index
+        ax1 = self.tech_fig.add_subplot(211)
+        stylize(ax1)
+        ax1.plot(idx, self.data['Close'], label='Close', color=colors['historical_line'])
+        if 'SMA20' in self.data.columns:
+            ax1.plot(idx, self.data['SMA20'], label='SMA20', color='orange')
+        if 'EMA20' in self.data.columns:
+            ax1.plot(idx, self.data['EMA20'], label='EMA20', color='cyan')
+        ax1.set_title('Moving Averages')
+        ax1.legend()
+        ax1.xaxis.set_major_locator(mdates.MonthLocator(1))
+        ax1.xaxis.set_major_formatter(mdates.DateFormatter('%b %Y'))
+        plt.setp(ax1.get_xticklabels(), rotation=45, ha='right')
+
+        ax2 = self.tech_fig.add_subplot(212, sharex=ax1)
+        stylize(ax2)
+        if 'RSI14' in self.data.columns:
+            ax2.plot(idx, self.data['RSI14'], label='RSI14', color='magenta')
+        ax2.set_title('RSI')
+        ax2.set_ylim(0, 100)
+        ax2.xaxis.set_major_locator(mdates.MonthLocator(1))
+        ax2.xaxis.set_major_formatter(mdates.DateFormatter('%b %Y'))
+        plt.setp(ax2.get_xticklabels(), rotation=45, ha='right')
+        ax2.legend()
+        self.tech_fig.tight_layout(); self.tech_canvas.draw()
 
     def train_model(self):
         if self.data is None:
@@ -220,7 +247,11 @@ QTabWidget::pane{ border:none; }
         self.status_text.appendPlainText(f"Next-day Open: ₹{fmt(o[0])}   Close: ₹{fmt(c[0])}")
         self.status_text.appendPlainText(f"Open Err(MAPE): {mape_o:.2f}%   Close Err(MAPE): {mape_c:.2f}%")
         self.train_button.setEnabled(True); self.fetch_button.setEnabled(True); self.test_button.setEnabled(True)
-        self.plot_predictions(); self.plot_feature_importance()
+        if not self.feature_importance or not any(v > 0 for v in self.feature_importance.values()):
+            self.status_text.appendPlainText("Warning: Feature importance unavailable.")
+        else:
+            self.plot_feature_importance()
+        self.plot_predictions(); self.plot_indicators()
 
     def plot_predictions(self):
         if self.data is None or self.preds_open is None: return
