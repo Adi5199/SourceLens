@@ -9,6 +9,8 @@ from sklearn.model_selection import TimeSeriesSplit
 from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
 from tensorflow.keras.optimizers import Adam, SGD
 from tensorflow.keras.layers import Input, LSTM, Dropout, Dense
+from tensorflow.keras import Model
+
 import keras_tuner as kt
 import shap
 import warnings

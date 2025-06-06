@@ -62,3 +62,5 @@ plotting:
 
 market:
   index_symbol: "^NSEI"
+sentiment:
+  api_url: "https://example.com/api/sentiment"

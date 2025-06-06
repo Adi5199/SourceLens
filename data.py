@@ -132,10 +132,11 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     obv = OnBalanceVolumeIndicator(close=df["Close"], volume=df["Volume"])
     df["OBV"] = obv.on_balance_volume()
 
-    df["Rolling_Std_20"] = df["Close"].rolling(20).std()
+    vwap_w = config["feature_engineering"].get("vwap_window", 20)
+    df[f"Rolling_Std_{vwap_w}"] = df["Close"].rolling(vwap_w).std()
     df["Close_Lag1"] = df["Close"].shift(1)
     df["Momentum_5"] = df["Close"] - df["Close"].shift(5)
-    df["VWAP_20"] = (df["Close"] * df["Volume"]).rolling(20).sum() / df["Volume"].rolling(20).sum()
+    df[f"VWAP_{vwap_w}"] = (df["Close"] * df["Volume"]).rolling(vwap_w).sum() / df["Volume"].rolling(vwap_w).sum()
 
     # Features based on the Open column
     df["Open_Lag1"] = df["Open"].shift(1)
