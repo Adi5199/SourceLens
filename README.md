@@ -15,3 +15,17 @@ generated:
 - `Open_Lag1` – previous day's open price.
 - `Open_Pct_Change` – percentage change in the open price.
 - `Open_Close_Diff` – difference between open and close prices for the day.
+
+## Improving Prediction Accuracy
+
+The project intentionally keeps the training loop simple. For better accuracy,
+consider the following enhancements:
+
+1. **Cross‑validation** – perform walk‑forward validation rather than a single
+   hold‑out split to better estimate generalization error.
+2. **Hyperparameter search** – explore different model sizes, learning rates and
+   sequence lengths with systematic tuning (e.g. random search).
+3. **Additional features** – incorporate fundamental or sentiment data and more
+   market indicators beyond basic technical metrics.
+4. **Ensemble averaging** – train multiple models with varying seeds and average
+   the predictions to reduce variance.

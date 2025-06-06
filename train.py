@@ -175,7 +175,7 @@ class TrainWorker(QThread):
             self.error.emit(str(e))
 
 class TestWorker(QThread):
-    finished = pyqtSignal(float, float, float, float)
+    finished = pyqtSignal(float, float, float, float, float, float, float, float)
     progress = pyqtSignal(int)
     error = pyqtSignal(str)
 
@@ -191,23 +191,26 @@ class TestWorker(QThread):
             df = self.data
             dataset = df.values
             names = df.columns.tolist()
+            open_idx = names.index("Open") if "Open" in names else 0
             close_idx = names.index("Close")
             scaler = RobustScaler()
             scaled = scaler.fit_transform(dataset)
             self.progress.emit(20)
 
-            # Build sequence for last point
-            X, y = [], []
+            # Build sequences for training/testing
+            X, yo, yc = [], [], []
             for i in range(self.time_steps, len(scaled)):
                 X.append(scaled[i-self.time_steps:i])
-                y.append(scaled[i, close_idx])
-            X = np.array(X); y = np.array(y)
+                yo.append(scaled[i, open_idx])
+                yc.append(scaled[i, close_idx])
+            X = np.array(X); yo = np.array(yo); yc = np.array(yc)
             if len(X) < 2:
                 self.error.emit("Not enough data for testing.")
                 return
 
             X_train, X_test = X[:-1], X[-1:].reshape(1, self.time_steps, scaled.shape[1])
-            y_train, y_test = y[:-1], y[-1]
+            yo_train, yo_test = yo[:-1], yo[-1]
+            yc_train, yc_test = yc[:-1], yc[-1]
 
             def build_model():
                 if self.model_type == "transformer":
@@ -218,13 +221,22 @@ class TestWorker(QThread):
                     return create_ensemble_model((self.time_steps, scaled.shape[1]), "single", 1)[0]
                 return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, tr.get("ensemble_size", 3))[0]
 
-            model = build_model()
+            model_open = build_model()
+            model_close = build_model()
             callbacks = [
                 EarlyStopping(monitor="val_loss", patience=tr["patience_early_stopping"], restore_best_weights=True),
                 ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"])
             ]
-            model.fit(
-                X_train, y_train,
+            model_open.fit(
+                X_train, yo_train,
+                validation_split=tr["val_split"],
+                epochs=self.epochs,
+                batch_size=tr["batch_size"],
+                callbacks=callbacks,
+                verbose=0
+            )
+            model_close.fit(
+                X_train, yc_train,
                 validation_split=tr["val_split"],
                 epochs=self.epochs,
                 batch_size=tr["batch_size"],
@@ -233,16 +245,27 @@ class TestWorker(QThread):
             )
             self.progress.emit(60)
 
-            pred_s = model.predict(X_test)[0,0]
+            pred_o = model_open.predict(X_test)[0, 0]
+            pred_c = model_close.predict(X_test)[0, 0]
             tmp = np.zeros((1, scaled.shape[1]))
-            tmp[0, close_idx] = pred_s
-            inv_pred = scaler.inverse_transform(tmp)[0, close_idx]
-            tmp_true = np.zeros_like(tmp)
-            tmp_true[0, close_idx] = y_test
-            inv_true = scaler.inverse_transform(tmp_true)[0, close_idx]
+            tmp[0, open_idx] = pred_o
+            tmp[0, close_idx] = pred_c
+            inv_pred = scaler.inverse_transform(tmp)[0]
+            inv_pred_o = inv_pred[open_idx]
+            inv_pred_c = inv_pred[close_idx]
 
-            ae = abs(inv_pred - inv_true)
-            re = ae / inv_true * 100
-            self.finished.emit(inv_pred, inv_true, ae, re)
+            tmp_true = np.zeros_like(tmp)
+            tmp_true[0, open_idx] = yo_test
+            tmp_true[0, close_idx] = yc_test
+            inv_true = scaler.inverse_transform(tmp_true)[0]
+            inv_true_o = inv_true[open_idx]
+            inv_true_c = inv_true[close_idx]
+
+            ae_o = abs(inv_pred_o - inv_true_o)
+            re_o = ae_o / inv_true_o * 100
+            ae_c = abs(inv_pred_c - inv_true_c)
+            re_c = ae_c / inv_true_c * 100
+            self.finished.emit(inv_pred_o, inv_true_o, ae_o, re_o,
+                               inv_pred_c, inv_true_c, ae_c, re_c)
         except Exception as e:
             self.error.emit(str(e))

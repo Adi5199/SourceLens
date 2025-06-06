@@ -233,14 +233,22 @@ QTabWidget::pane{ border:none; }
         self.test_worker.error.connect(self.on_error)
         self.test_worker.start()
 
-    def on_test_finished(self, pred, act, ae, re):
+    def on_test_finished(self, pred_o, act_o, ae_o, re_o, pred_c, act_c, ae_c, re_c):
         QApplication.restoreOverrideCursor()
         fmt = lambda x: f"{x:,.2f}"
         self.status_text.appendPlainText(
-            f"Test → Pred: ₹{fmt(pred)}  Act: ₹{fmt(act)}  Err: ₹{fmt(ae)} ({re:.2f}%)"
+            f"Test → Pred Open: ₹{fmt(pred_o)}  Act: ₹{fmt(act_o)}  "
+            f"Pred Close: ₹{fmt(pred_c)}  Act: ₹{fmt(act_c)}"
         )
-        QMessageBox.information(self, "Test Results",
-                                f"Pred: ₹{fmt(pred)}\nAct: ₹{fmt(act)}\nError: {re:.2f}%")
+        self.status_text.appendPlainText(
+            f"Open Err(MAPE): {re_o:.2f}%   Close Err(MAPE): {re_c:.2f}%"
+        )
+        QMessageBox.information(
+            self,
+            "Test Results",
+            f"Open Pred: ₹{fmt(pred_o)}\nOpen Act: ₹{fmt(act_o)}\n" \
+            f"Close Pred: ₹{fmt(pred_c)}\nClose Act: ₹{fmt(act_c)}"
+        )
         self.test_button.setEnabled(True)
 
     def reset(self):
