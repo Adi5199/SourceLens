@@ -160,6 +160,5 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     for col in fundamental_cols:
         if col in df.columns and df[col].isna().all():
             df.drop(columns=col, inplace=True)
-    # Drop feature columns that remain completely empty
-    df.dropna(axis=1, how="all", inplace=True)
+
     return df.dropna()
