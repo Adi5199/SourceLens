@@ -62,6 +62,19 @@ generated. Recent updates also add more time‑series attributes:
 - `Market_Returns`/`Market_Close_Lag1` – market index features when the
   *Include Market Data* option is enabled.
 
+## Indicators
+
+The **Indicators** tab visualises several technical metrics. A row of check
+boxes below the main options lets you choose which overlays to display. When
+selected and the required columns exist:
+
+- **Bollinger** plots `BB_Upper` and `BB_Lower` and shades the band.
+- **MACD** adds a third chart row showing `MACD`, `MACD_Signal` and the
+  histogram.
+- **ADX** and **CCI** overlay the oscillator chart with RSI.
+
+Indicators only draw when their data is available.
+
 ## Improving Prediction Accuracy
 
 The project intentionally keeps the training loop simple. Recent updates add
