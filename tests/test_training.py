@@ -35,3 +35,18 @@ def test_training_pipeline_runs():
 
     tester = TestWorker(df, model_type="lightweight", time_steps=10, epochs=1, seed=1)
     tester.run()
+
+
+def test_cv_lr_search_runs():
+    df = build_data()
+    worker = TrainWorker(
+        df,
+        1,
+        model_type="lightweight",
+        time_steps=10,
+        epochs=1,
+        cross_validate=True,
+        tune_trials=2,
+        seed=1,
+    )
+    worker.run()

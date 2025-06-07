@@ -70,6 +70,67 @@ class TrainWorker(QThread):
         self.multi_output = multi_output if multi_output is not None else tr.get("multi_output", False)
         self.seed = seed if seed is not None else tr.get("seed")
 
+    def walk_forward_split(self, X, n_splits=3):
+        """Yield train and validation indices for walk-forward CV."""
+        step = len(X) // (n_splits + 1)
+        for i in range(n_splits):
+            train_end = step * (i + 1)
+            val_end = train_end + step
+            train_idx = np.arange(0, train_end)
+            val_idx = np.arange(train_end, min(val_end, len(X)))
+            yield train_idx, val_idx
+
+    def cross_validate_lr(self, lr, X, y_o, y_c, scaler, open_idx, close_idx,
+                          n_features, build_models, callbacks,
+                          base_prog=20, prog_span=10):
+        """Return mean MAPE over CV folds for a given learning rate."""
+        cv = self.walk_forward_split(X, n_splits=tr.get("cross_val_splits", 3))
+        scores = []
+        for fold, (tr_idx, va_idx) in enumerate(cv, start=1):
+            X_tr, X_va = X[tr_idx], X[va_idx]
+            yo_tr, yo_va = y_o[tr_idx], y_o[va_idx]
+            yc_tr, yc_va = y_c[tr_idx], y_c[va_idx]
+            mo = build_models(lr)
+            mc = build_models(lr)
+            for m in mo:
+                m.fit(
+                    X_tr,
+                    yo_tr,
+                    validation_data=(X_va, yo_va),
+                    epochs=self.epochs,
+                    batch_size=tr["batch_size"],
+                    callbacks=callbacks,
+                    verbose=0,
+                )
+            for m in mc:
+                m.fit(
+                    X_tr,
+                    yc_tr,
+                    validation_data=(X_va, yc_va),
+                    epochs=self.epochs,
+                    batch_size=tr["batch_size"],
+                    callbacks=callbacks,
+                    verbose=0,
+                )
+            po = np.mean([flatten_preds(m.predict(X_va)) for m in mo], axis=0)
+            pc = np.mean([flatten_preds(m.predict(X_va)) for m in mc], axis=0)
+            tmp = np.zeros((len(po), n_features))
+            tmp[:, open_idx] = po
+            tmp[:, close_idx] = pc
+            inv_o = scaler.inverse_transform(tmp)[:, open_idx]
+            inv_c = scaler.inverse_transform(tmp)[:, close_idx]
+            tmp_true = np.zeros_like(tmp)
+            tmp_true[:, open_idx] = yo_va
+            tmp_true[:, close_idx] = yc_va
+            true_o = scaler.inverse_transform(tmp_true)[:, open_idx]
+            true_c = scaler.inverse_transform(tmp_true)[:, close_idx]
+            mape_o = mean_absolute_percentage_error(true_o, inv_o) * 100
+            mape_c = mean_absolute_percentage_error(true_c, inv_c) * 100
+            scores.append((mape_o + mape_c) / 2)
+            n_splits = tr.get("cross_val_splits", 3)
+            self.progress.emit(base_prog + int((fold / n_splits) * prog_span))
+        return float(np.mean(scores))
+
     def run(self):
         try:
             if self.seed is not None:
@@ -134,51 +195,35 @@ class TrainWorker(QThread):
                     except Exception as e:
                         logger.warning(f"Failed to save model {path}: {e}")
 
-            def walk_forward_split(X, n_splits=3):
-                step = len(X) // (n_splits + 1)
-                for i in range(n_splits):
-                    train_end = step * (i + 1)
-                    val_end = train_end + step
-                    train_idx = np.arange(0, train_end)
-                    val_idx = np.arange(train_end, min(val_end, len(X)))
-                    yield train_idx, val_idx
-
-            def cross_validate_lr(lr, base_prog=20, prog_span=10):
-                cv = walk_forward_split(X, n_splits=tr.get("cross_val_splits", 3))
-                scores = []
-                for fold, (train_idx, val_idx) in enumerate(cv, start=1):
-                    X_tr, X_va = X[train_idx], X[val_idx]
-                    yo_tr, yo_va = y_o[train_idx], y_o[val_idx]
-                    yc_tr, yc_va = y_c[train_idx], y_c[val_idx]
-                    mo = build_models(lr)
-                    mc = build_models(lr)
-                    for m in mo:
-                        m.fit(X_tr, yo_tr, validation_data=(X_va, yo_va),
-                              epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
-                    for m in mc:
-                        m.fit(X_tr, yc_tr, validation_data=(X_va, yc_va),
-                              epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
-                    po = np.mean([flatten_preds(m.predict(X_va)) for m in mo], axis=0)
-                    pc = np.mean([flatten_preds(m.predict(X_va)) for m in mc], axis=0)
-                    tmp = np.zeros((len(po), scaled.shape[1]))
-                    tmp[:, open_idx] = po
-                    tmp[:, close_idx] = pc
-                    inv_o = scaler.inverse_transform(tmp)[:, open_idx]
-                    inv_c = scaler.inverse_transform(tmp)[:, close_idx]
-                    tmp_true = np.zeros_like(tmp)
-                    tmp_true[:, open_idx] = yo_va
-                    tmp_true[:, close_idx] = yc_va
-                    true_o = scaler.inverse_transform(tmp_true)[:, open_idx]
-                    true_c = scaler.inverse_transform(tmp_true)[:, close_idx]
-                    mape_o = mean_absolute_percentage_error(true_o, inv_o) * 100
-                    mape_c = mean_absolute_percentage_error(true_c, inv_c) * 100
-                    scores.append((mape_o + mape_c) / 2)
-                    n_splits = tr.get("cross_val_splits", 3)
-                    self.progress.emit(base_prog + int((fold/n_splits)*prog_span))
-                return np.mean(scores)
 
             best_lr = config["model_params"]["optimizer"]["learning_rate"]
-            if self.tune_trials:
+            if self.cross_validate:
+                if self.tune_trials:
+                    rng = np.random.default_rng(self.seed)
+                    lr_candidates = [float(np.exp(rng.uniform(np.log(1e-4), np.log(5e-3)))) for _ in range(self.tune_trials)]
+                else:
+                    lr_candidates = [best_lr * 0.1, best_lr, best_lr * 10]
+                scores = {}
+                span = 20 / len(lr_candidates)
+                for idx, lr in enumerate(lr_candidates):
+                    base = 20 + int(idx * span)
+                    scores[lr] = self.cross_validate_lr(
+                        lr,
+                        X,
+                        y_o,
+                        y_c,
+                        scaler,
+                        open_idx,
+                        close_idx,
+                        scaled.shape[1],
+                        build_models,
+                        callbacks,
+                        base_prog=base,
+                        prog_span=int(span),
+                    )
+                best_lr = min(scores, key=scores.get)
+                self.progress.emit(40)
+            elif self.tune_trials:
                 def tuner_model_builder(hp):
                     hp_lr = hp.Float("lr", 1e-4, 5e-3, sampling="log")
                     units1 = hp.Int("units1", 32, 256, step=32)
@@ -201,20 +246,11 @@ class TrainWorker(QThread):
                     max_trials=self.tune_trials,
                     overwrite=True,
                     directory="tuner_tmp",
-                    project_name="stock_pred"
+                    project_name="stock_pred",
                 )
                 tuner.search(X, y_o, validation_split=0.2, epochs=10, verbose=0)
                 best_hp = tuner.get_best_hyperparameters(1)[0]
                 best_lr = best_hp.get("lr")
-                self.progress.emit(40)
-            elif self.cross_validate:
-                lr_candidates = [best_lr * 0.1, best_lr, best_lr * 10]
-                scores = {}
-                span = 20 / len(lr_candidates)
-                for idx, lr in enumerate(lr_candidates):
-                    base = 20 + int(idx * span)
-                    scores[lr] = cross_validate_lr(lr, base_prog=base, prog_span=int(span))
-                best_lr = min(scores, key=scores.get)
                 self.progress.emit(40)
 
             if self.multi_output:
