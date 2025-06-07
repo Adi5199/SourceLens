@@ -78,3 +78,18 @@ def stylize(ax):
     ax.tick_params(colors=colors["fg"], labelcolor=colors["fg"])
     for spine in ax.spines.values():
         spine.set_color(colors["fg"])
+
+
+def explain_performance(metrics: dict) -> str:
+    """Return a short plain-language summary of backtest metrics."""
+    parts = []
+    ret = metrics.get("Total Return")
+    if ret is not None:
+        parts.append(f"The strategy returned {ret*100:.1f}%.")
+    dd = metrics.get("Max Drawdown")
+    if dd is not None:
+        parts.append(f"The maximum drawdown was {dd*100:.1f}%.")
+    sharpe = metrics.get("Sharpe")
+    if sharpe is not None:
+        parts.append(f"Sharpe ratio: {sharpe:.2f}.")
+    return " ".join(parts)

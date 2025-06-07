@@ -93,6 +93,21 @@ The GUI now features a modern dark theme inspired by uiverse.io snippets. When
 During model training, progress updates are shown for each cross‑validation fold
 and hyperparameter trial so long operations no longer appear frozen.
 
+## Advanced Strategies
+
+The application includes several example trading strategies located in
+`strategies.py`:
+
+- **Trend Following** – trades in the direction of the prevailing trend using
+  moving averages and the model forecast.
+- **Mean Reversion** – looks for bounces when prices are below the Bollinger
+  band and RSI is oversold.
+- **Momentum** – enters when momentum indicators and predictions agree.
+- **Volatility Breakout** – seeks large moves after volatility expands.
+
+Select a strategy in the GUI and press **Run Strategy** to backtest it. A short
+summary of the results will appear in the status box.
+
 ## License
 
 Released under the [MIT License](LICENSE).

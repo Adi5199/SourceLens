@@ -119,6 +119,23 @@ class MainWindow(QMainWindow):
             row3.addWidget(cb)
         layout.addLayout(row3)
 
+        # Strategy selection
+        strat_row = QHBoxLayout()
+        self.strategy_combo = QComboBox()
+        self.strategy_combo.addItems([
+            "Trend Following",
+            "Mean Reversion",
+            "Momentum",
+            "Volatility Breakout",
+        ])
+        self.run_strat_button = QPushButton("Run Strategy")
+        self.run_strat_button.setEnabled(False)
+        self._apply_shadow(self.run_strat_button)
+        strat_row.addWidget(QLabel("Strategy:"))
+        strat_row.addWidget(self.strategy_combo)
+        strat_row.addWidget(self.run_strat_button)
+        layout.addLayout(strat_row)
+
         # Buttons
         btns = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch Data")
@@ -163,6 +180,7 @@ class MainWindow(QMainWindow):
         self.train_button.clicked.connect(self.train_model)
         self.test_button.clicked.connect(self.test_accuracy)
         self.reset_button.clicked.connect(self.reset)
+        self.run_strat_button.clicked.connect(self.run_strategy)
 
     def fetch_data(self):
         ticker = self.ticker_edit.text().strip()
@@ -320,7 +338,7 @@ class MainWindow(QMainWindow):
         fmt = lambda x: f"{x:,.2f}"
         self.status_text.appendPlainText(f"Next-day Open: ₹{fmt(o[0])}   Close: ₹{fmt(c[0])}")
         self.status_text.appendPlainText(f"Open Err(MAPE): {mape_o:.2f}%   Close Err(MAPE): {mape_c:.2f}%")
-        self.train_button.setEnabled(True); self.fetch_button.setEnabled(True); self.test_button.setEnabled(True)
+        self.train_button.setEnabled(True); self.fetch_button.setEnabled(True); self.test_button.setEnabled(True); self.run_strat_button.setEnabled(True)
         if not self.feature_importance or not any(v > 0 for v in self.feature_importance.values()):
             self.status_text.appendPlainText("Warning: Feature importance unavailable.")
         else:
@@ -434,6 +452,37 @@ class MainWindow(QMainWindow):
         self.test_button.setEnabled(True)
         self.progress_bar.setValue(0)
 
+    def run_strategy(self):
+        if self.data is None:
+            QMessageBox.warning(self, "No Data", "Fetch and train first.")
+            return
+        if self.preds_close is None:
+            QMessageBox.warning(self, "No Predictions", "Train model first.")
+            return
+        strat = self.strategy_combo.currentText()
+        import strategies
+        if strat == "Trend Following":
+            signal = strategies.trend_following(self.data, self.preds_close)
+            entries = signal > 0
+            exits = signal.shift(1, fill_value=0) > 0
+        elif strat == "Mean Reversion":
+            signal = strategies.mean_reversion(self.data, self.preds_close)
+            entries = signal > 0
+            exits = signal.shift(1, fill_value=0) > 0
+        elif strat == "Momentum":
+            signal = strategies.momentum(self.data, self.preds_close)
+            entries = signal > 0
+            exits = signal.shift(1, fill_value=0) > 0
+        else:  # Volatility Breakout
+            signal = strategies.volatility_breakout(self.data, self.preds_close)
+            entries = signal > 0
+            exits = signal.shift(1, fill_value=0) > 0
+        from backtest import run_strategy_backtest
+        metrics = run_strategy_backtest(self.data["Close"], entries, exits)
+        from utils import explain_performance
+        summary = explain_performance(metrics)
+        self.status_text.appendPlainText(summary)
+
     def export_chart(self):
         idx = self.tabs.currentIndex()
         path, _ = QFileDialog.getSaveFileName(
@@ -482,7 +531,7 @@ class MainWindow(QMainWindow):
         self.ind_plot = go.Figure()
         self.ind_view.setHtml("")
         self.feat_fig.clear(); self.feat_canvas.draw()
-        self.fetch_button.setEnabled(True); self.train_button.setEnabled(False); self.test_button.setEnabled(False)
+        self.fetch_button.setEnabled(True); self.train_button.setEnabled(False); self.test_button.setEnabled(False); self.run_strat_button.setEnabled(False)
         self.progress_bar.setValue(0); self.status_text.clear()
 
     def on_error(self, msg):
@@ -493,6 +542,7 @@ class MainWindow(QMainWindow):
         # Only enable train/test when data is loaded
         self.train_button.setEnabled(self.data is not None)
         self.test_button.setEnabled(self.data is not None)
+        self.run_strat_button.setEnabled(False)
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
