@@ -102,6 +102,18 @@ class MainWindow(QMainWindow):
         row2.addWidget(QLabel("Epochs:")); row2.addWidget(self.epochs_slider); row2.addWidget(self.epochs_label)
         layout.addLayout(row2)
 
+        # Indicator selection
+        row3 = QHBoxLayout()
+        self.indicator_checks = {
+            "Bollinger": QCheckBox("Bollinger"),
+            "MACD": QCheckBox("MACD"),
+            "ADX": QCheckBox("ADX"),
+            "CCI": QCheckBox("CCI"),
+        }
+        for cb in self.indicator_checks.values():
+            row3.addWidget(cb)
+        layout.addLayout(row3)
+
         # Buttons
         btns = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch Data")
@@ -179,7 +191,12 @@ class MainWindow(QMainWindow):
         if self.data is None:
             return
         df = self.data
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.03)
+        selected = [k for k, cb in self.indicator_checks.items() if cb.isChecked()]
+        show_macd = all(c in df.columns for c in ["MACD", "MACD_Signal", "MACD_Hist"]) and "MACD" in selected
+        rows = 3 if show_macd else 2
+        row_heights = [0.6, 0.2, 0.2] if show_macd else [0.7, 0.3]
+        fig = make_subplots(rows=rows, cols=1, shared_xaxes=True,
+                             vertical_spacing=0.03, row_heights=row_heights)
         fig.add_trace(
             go.Scatter(
                 x=df.index,
@@ -202,14 +219,59 @@ class MainWindow(QMainWindow):
                 row=1,
                 col=1,
             )
+        if "Bollinger" in selected and {"BB_Upper", "BB_Lower"} <= set(df.columns):
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["BB_Upper"], name="BB Upper", line=dict(color="lightgray")),
+                row=1,
+                col=1,
+            )
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["BB_Lower"], name="BB Lower", line=dict(color="lightgray"),
+                           fill="tonexty", fillcolor="rgba(180,180,180,0.2)"),
+                row=1,
+                col=1,
+            )
         if "RSI14" in df.columns:
             fig.add_trace(
                 go.Scatter(x=df.index, y=df["RSI14"], name="RSI14", line=dict(color="magenta")),
                 row=2,
                 col=1,
             )
+        if "ADX" in selected and "ADX" in df.columns:
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["ADX"], name="ADX", line=dict(color="yellow")),
+                row=2,
+                col=1,
+            )
+        if "CCI" in selected and "CCI" in df.columns:
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["CCI"], name="CCI", line=dict(color="white")),
+                row=2,
+                col=1,
+            )
+        if show_macd:
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["MACD"], name="MACD", line=dict(color="cyan")),
+                row=3,
+                col=1,
+            )
+            fig.add_trace(
+                go.Scatter(x=df.index, y=df["MACD_Signal"], name="MACD_Signal", line=dict(color="orange")),
+                row=3,
+                col=1,
+            )
+            fig.add_trace(
+                go.Bar(x=df.index, y=df["MACD_Hist"], name="MACD_Hist", marker_color="gray"),
+                row=3,
+                col=1,
+            )
         fig.update_yaxes(title_text="Price", row=1, col=1)
-        fig.update_yaxes(title_text="RSI", range=[0, 100], row=2, col=1)
+        r2_range = [0, 100]
+        if "CCI" in selected:
+            r2_range = None
+        fig.update_yaxes(title_text="RSI/ADX/CCI", range=r2_range, row=2, col=1)
+        if show_macd:
+            fig.update_yaxes(title_text="MACD", row=3, col=1)
         fig.update_layout(
             plot_bgcolor=colors["bg"],
             paper_bgcolor=colors["bg"],
