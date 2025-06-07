@@ -32,6 +32,7 @@ def run_backtest(
         "Sortino": pf.sortino_ratio(freq=freq),
         "Max Drawdown": pf.max_drawdown(),
         "Turnover": pf.turnover(),
+        "Total Return": pf.total_return(),
     }
     return metrics
 
@@ -50,5 +51,29 @@ def run_signal_backtest(close_series: pd.Series, signal: pd.Series, init_cash: f
         "Sortino": pf.sortino_ratio(freq=freq),
         "Max Drawdown": pf.max_drawdown(),
         "Turnover": pf.turnover(),
+        "Total Return": pf.total_return(),
+    }
+    return metrics
+
+
+def run_strategy_backtest(
+    close_series: pd.Series,
+    entries: pd.Series,
+    exits: pd.Series,
+    init_cash: float = 100_000,
+) -> dict:
+    """Backtest arbitrary entry/exit signals."""
+    if not isinstance(close_series.index, pd.DatetimeIndex):
+        close_series.index = pd.DatetimeIndex(close_series.index)
+    entries = entries.reindex(close_series.index).fillna(False).astype(bool)
+    exits = exits.reindex(close_series.index).fillna(False).astype(bool)
+    pf = vbt.Portfolio.from_signals(close_series, entries, exits, init_cash=init_cash)
+    freq = pd.infer_freq(close_series.index) or "B"
+    metrics = {
+        "Sharpe": pf.sharpe_ratio(freq=freq),
+        "Sortino": pf.sortino_ratio(freq=freq),
+        "Max Drawdown": pf.max_drawdown(),
+        "Turnover": pf.turnover(),
+        "Total Return": pf.total_return(),
     }
     return metrics
