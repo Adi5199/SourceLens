@@ -33,6 +33,15 @@ warnings.filterwarnings(
 config = load_config()
 tr = config["training"]
 
+def flatten_preds(pred):
+    """Collapse model predictions to a 1D array."""
+    arr = np.array(pred)
+    if arr.ndim == 3:
+        return arr[:, 0, 0]
+    if arr.ndim == 2:
+        return arr[:, 0]
+    return arr.reshape(-1)
+
 class TrainWorker(QThread):
     finished = pyqtSignal(
         np.ndarray, np.ndarray,   # preds_open, preds_close
@@ -136,8 +145,8 @@ class TrainWorker(QThread):
                     for m in mc:
                         m.fit(X_tr, yc_tr, validation_data=(X_va, yc_va),
                               epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
-                    po = np.mean([m.predict(X_va).flatten() for m in mo], axis=0)
-                    pc = np.mean([m.predict(X_va).flatten() for m in mc], axis=0)
+                    po = np.mean([flatten_preds(m.predict(X_va)) for m in mo], axis=0)
+                    pc = np.mean([flatten_preds(m.predict(X_va)) for m in mc], axis=0)
                     tmp = np.zeros((len(po), scaled.shape[1]))
                     tmp[:, open_idx] = po
                     tmp[:, close_idx] = pc
@@ -212,8 +221,8 @@ class TrainWorker(QThread):
             save_model_list(models_close, "close")
 
             # Validation predictions and inverse transform
-            po_val = np.mean([m.predict(X_val).flatten() for m in models_open], axis=0)
-            pc_val = np.mean([m.predict(X_val).flatten() for m in models_close], axis=0)
+            po_val = np.mean([flatten_preds(m.predict(X_val)) for m in models_open], axis=0)
+            pc_val = np.mean([flatten_preds(m.predict(X_val)) for m in models_close], axis=0)
             tmp = np.zeros((len(po_val), scaled.shape[1]))
             tmp[:, open_idx] = po_val
             tmp[:, close_idx] = pc_val
@@ -238,8 +247,8 @@ class TrainWorker(QThread):
             fut = []
             seq = scaled[-self.time_steps:].reshape(1, self.time_steps, scaled.shape[1])
             for _ in range(self.forecast_days):
-                fo = np.mean([m.predict(seq)[0,0] for m in models_open])
-                fc = np.mean([m.predict(seq)[0,0] for m in models_close])
+                fo = np.mean([flatten_preds(m.predict(seq))[0] for m in models_open])
+                fc = np.mean([flatten_preds(m.predict(seq))[0] for m in models_close])
                 fut.append((fo, fc))
                 newrow = seq[0,-1].copy()
                 newrow[open_idx], newrow[close_idx] = fo, fc
@@ -371,8 +380,8 @@ class TestWorker(QThread):
                 )
             self.progress.emit(60)
 
-            pred_o = np.mean([m.predict(X_test)[0, 0] for m in models_open])
-            pred_c = np.mean([m.predict(X_test)[0, 0] for m in models_close])
+            pred_o = np.mean([flatten_preds(m.predict(X_test))[0] for m in models_open])
+            pred_c = np.mean([flatten_preds(m.predict(X_test))[0] for m in models_close])
             tmp = np.zeros((1, scaled.shape[1]))
             tmp[0, open_idx] = pred_o
             tmp[0, close_idx] = pred_c
@@ -412,7 +421,7 @@ def monitor_saved_models(data: pd.DataFrame, time_steps: int = tr["time_steps"])
         try:
             model = tf.keras.models.load_model(path)
             pred = model.predict(X)
-            results[path.name] = float(np.mean(pred))
+            results[path.name] = float(np.mean(flatten_preds(pred)))
         except Exception as e:
             logger.warning(f"Failed to evaluate {path}: {e}")
     return results

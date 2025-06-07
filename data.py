@@ -152,4 +152,7 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     df["DOW_Sin"] = np.sin(2 * np.pi * dow / 6)
     df["DOW_Cos"] = np.cos(2 * np.pi * dow / 6)
 
+    # Preserve latest rows even if some joined data is missing
+    df.ffill(inplace=True)
+    df.bfill(inplace=True)
     return df.dropna()
