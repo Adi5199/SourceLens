@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QPlainTextEdit, QMessageBox,
     QComboBox, QProgressBar, QTabWidget, QSlider, QCheckBox, QStatusBar,
-    QFileDialog, QGraphicsDropShadowEffect
+    QFileDialog, QGraphicsDropShadowEffect, QSpinBox
 )
 from PyQt5.QtGui import QColor
 from PyQt5.QtCore import Qt, QEvent
@@ -100,6 +100,11 @@ class MainWindow(QMainWindow):
         self.epochs_slider.setValue(config["training"]["default_epochs"]); self.epochs_label = QLabel(str(config["training"]["default_epochs"]))
         self.epochs_slider.valueChanged.connect(lambda v: self.epochs_label.setText(str(v)))
         row2.addWidget(QLabel("Epochs:")); row2.addWidget(self.epochs_slider); row2.addWidget(self.epochs_label)
+        self.cv_checkbox = QCheckBox("Cross-Validate")
+        row2.addWidget(self.cv_checkbox)
+        self.tune_spin = QSpinBox(); self.tune_spin.setMinimum(0); self.tune_spin.setMaximum(50)
+        self.tune_spin.setValue(config["training"].get("hyperparam_trials", 0))
+        row2.addWidget(QLabel("Tune Trials:")); row2.addWidget(self.tune_spin)
         layout.addLayout(row2)
 
         # Indicator selection
@@ -295,8 +300,15 @@ class MainWindow(QMainWindow):
         self.train_button.setEnabled(False); self.fetch_button.setEnabled(False)
         self.status_text.appendPlainText("Training...")
         self.progress_bar.setValue(0)
-        self.train_worker = TrainWorker(self.data, days, model_type=mtype,
-                                        time_steps=config["training"]["time_steps"], epochs=epochs)
+        self.train_worker = TrainWorker(
+            self.data,
+            days,
+            model_type=mtype,
+            time_steps=config["training"]["time_steps"],
+            epochs=epochs,
+            cross_validate=self.cv_checkbox.isChecked(),
+            tune_trials=self.tune_spin.value(),
+        )
         self.train_worker.progress.connect(self.progress_bar.setValue)
         self.train_worker.finished.connect(self.on_train_finished)
         self.train_worker.error.connect(self.on_error)

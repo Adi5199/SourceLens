@@ -155,4 +155,10 @@ def compute_features(df: pd.DataFrame) -> pd.DataFrame:
     # Preserve latest rows even if some joined data is missing
     df.ffill(inplace=True)
     df.bfill(inplace=True)
+
+    fundamental_cols = ["TrailingPE", "ForwardPE", "PriceToBook", "TrailingEPS"]
+    for col in fundamental_cols:
+        if col in df.columns and df[col].isna().all():
+            df.drop(columns=col, inplace=True)
+
     return df.dropna()

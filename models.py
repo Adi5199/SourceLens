@@ -102,6 +102,18 @@ def create_lightweight_model(input_shape, output_dim=1, lr=None):
     model.compile(optimizer=Adam(lr), loss="mse")
     return model
 
+
+def create_multi_output_model(input_shape, lr=None):
+    inputs = Input(shape=input_shape)
+    x = LSTM(config["model_params"].get("lightweight", {}).get("lstm_units", [64, 32])[0], return_sequences=False)(inputs)
+    x = Dense(32, activation="relu")(x)
+    out_open = Dense(1, name="open")(x)
+    out_close = Dense(1, name="close")(x)
+    model = Model(inputs, [out_open, out_close])
+    lr = lr or config["model_params"]["optimizer"]["learning_rate"]
+    model.compile(optimizer=Adam(lr), loss="mse")
+    return model
+
 def create_ensemble_model(input_shape, model_type="ensemble", n_models=3, output_dim=1, lr=None):
     models = []
     for _ in range(n_models):
