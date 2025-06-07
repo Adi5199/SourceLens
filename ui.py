@@ -20,7 +20,10 @@ from plotly.subplots import make_subplots
 
 from utils import colors, stylize, load_config
 from data import FetchWorker
-from train import TrainWorker, TestWorker
+
+# Placeholders so tests can patch before lazy import
+TrainWorker = None
+TestWorker = None
 
 config = load_config()
 
@@ -293,6 +296,9 @@ class MainWindow(QMainWindow):
         if self.data is None:
             QMessageBox.warning(self, "No Data", "Fetch first.")
             return
+        from train import TrainWorker as TW
+        globals()["TrainWorker"] = TW
+        TrainWorker = TW
         days = int(self.forecast_edit.text())
         mtype = self.model_combo.currentText().lower()
         epochs = self.epochs_slider.value()
@@ -355,7 +361,12 @@ class MainWindow(QMainWindow):
                 yaxis="y2",
             )
         )
-        if self.preds_open is not None:
+        if (
+            self.preds_open is not None
+            and len(self.preds_open) > 0
+            and self.preds_close is not None
+            and len(self.preds_close) > 0
+        ):
             last = df.index[-1]
             fdates = [last + dt.timedelta(days=i + 1) for i in range(len(self.preds_open))]
             fig.add_trace(
@@ -364,7 +375,7 @@ class MainWindow(QMainWindow):
                     y=self.preds_open,
                     mode="lines",
                     name="Pred Open",
-                    line=dict(color=colors["prediction_line"], dash="dot"),
+                    line=dict(color=colors["prediction_line"], dash="dot", width=2),
                 )
             )
             fig.add_trace(
@@ -373,9 +384,10 @@ class MainWindow(QMainWindow):
                     y=self.preds_close,
                     mode="lines",
                     name="Pred Close",
-                    line=dict(color=colors["prediction_line"]),
+                    line=dict(color=colors["prediction_line"], width=2),
                 )
             )
+            fig.update_xaxes(range=[df.index[0], fdates[-1]])
         fig.update_layout(
             xaxis=dict(title="Date", showgrid=False),
             yaxis=dict(title="Price", side="left", showgrid=False),
@@ -403,6 +415,9 @@ class MainWindow(QMainWindow):
         if self.data is None:
             QMessageBox.warning(self, "No Data", "Fetch first.")
             return
+        from train import TestWorker as TW
+        globals()["TestWorker"] = TW
+        TestWorker = TW
         QApplication.setOverrideCursor(Qt.WaitCursor)
         self.test_button.setEnabled(False)
         self.status_text.appendPlainText("Testing accuracy...")
