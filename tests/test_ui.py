@@ -14,7 +14,7 @@ import pandas as pd
 
 
 def test_train_worker_receives_params():
-    app = QApplication.instance() or QApplication([])
+    QApplication.instance() or QApplication([])
     w = MainWindow()
     # minimal data
     data = {

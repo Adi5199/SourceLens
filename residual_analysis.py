@@ -54,7 +54,8 @@ if __name__ == "__main__":
     # you could import them here instead of hard-coding.
 
     # Dummy placeholder data (for demonstration only)
-    import datetime, numpy as np
+    import datetime
+    import numpy as np
     dates_test   = pd.date_range(end=datetime.date.today(), periods=30, freq='B')
     actual_close = np.linspace(100, 110, 30) + np.random.normal(0, 1, 30)
     preds_close  = actual_close + np.random.normal(0, 2, 30)
