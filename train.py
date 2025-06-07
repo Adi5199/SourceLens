@@ -5,7 +5,6 @@ import tensorflow as tf
 from PyQt5.QtCore import QThread, pyqtSignal
 from sklearn.preprocessing import RobustScaler
 from sklearn.metrics import mean_squared_error, mean_absolute_error, mean_absolute_percentage_error
-from sklearn.model_selection import TimeSeriesSplit
 from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
 from tensorflow.keras.optimizers import Adam, SGD
 from tensorflow.keras.layers import Input, LSTM, Dropout, Dense
@@ -428,7 +427,9 @@ class TestWorker(QThread):
                 X.append(scaled[i-self.time_steps:i])
                 yo.append(scaled[i, open_idx])
                 yc.append(scaled[i, close_idx])
-            X = np.array(X); yo = np.array(yo); yc = np.array(yc)
+            X = np.array(X)
+            yo = np.array(yo)
+            yc = np.array(yc)
             if len(X) < 2:
                 self.error.emit("Not enough data for testing.")
                 return
