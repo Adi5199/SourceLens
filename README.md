@@ -85,6 +85,11 @@ steps typically yield lower error rates compared to a single hold‑out split. A
 new **N‑BEATS** architecture can be selected in the UI for additional model
 flexibility.
 
+The **Train & Predict** panel now exposes checkboxes for cross‑validation and a
+spin box for the number of hyperparameter tuning trials. A multi‑output model
+can be chosen via the configuration to jointly predict open and close prices.
+Setting `training.seed` ensures experiments are reproducible across runs.
+
 The GUI now features a modern dark theme inspired by uiverse.io snippets. When
 `style.qss` is present in the working directory it will be loaded automatically.
 During model training, progress updates are shown for each cross‑validation fold

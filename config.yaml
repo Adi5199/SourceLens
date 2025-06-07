@@ -41,6 +41,8 @@ training:
   uncertainty_samples: 50
   shap_background_size: 20
   time_steps: 60
+  seed: 42
+  multi_output: false
 
 plotting:
   theme:
