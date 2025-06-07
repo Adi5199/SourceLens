@@ -195,7 +195,13 @@ class TrainWorker(QThread):
                 best_lr = best_hp.get("lr")
                 self.progress.emit(40)
             elif self.cross_validate:
-                cross_validate_lr(best_lr, base_prog=20, prog_span=20)
+                lr_candidates = [best_lr * 0.1, best_lr, best_lr * 10]
+                scores = {}
+                span = 20 / len(lr_candidates)
+                for idx, lr in enumerate(lr_candidates):
+                    base = 20 + int(idx * span)
+                    scores[lr] = cross_validate_lr(lr, base_prog=base, prog_span=int(span))
+                best_lr = min(scores, key=scores.get)
                 self.progress.emit(40)
 
             models_open = build_models(best_lr)
