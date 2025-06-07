@@ -7,7 +7,7 @@ config = load_config()
 
 def fetch_sentiment(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     """Fetch sentiment scores from an external API (placeholder)."""
-    url = "https://example.com/api/sentiment"
+    url = config.get("sentiment", {}).get("api_url", "https://example.com/api/sentiment")
 
     params = {
         "ticker": ticker,

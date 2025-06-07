@@ -12,6 +12,7 @@ config = load_config()
 
 
 def create_nbeats_model(input_shape, output_dim=1, lr=None):
+    """Return a lightweight N-BEATS style model predicting a single step."""
     inputs = Input(shape=input_shape)
     x = inputs
     for _ in range(config["model_params"].get("nbeats", {}).get("stacks", 2)):
@@ -19,9 +20,13 @@ def create_nbeats_model(input_shape, output_dim=1, lr=None):
         x = Dense(256, activation="relu")(x)
         x = Dense(256, activation="relu")(x)
         backcast = Dense(input_shape[-1])(x)
-        forecast = Dense(output_dim)(x)
         x = block_in - backcast
-    model = Model(inputs, forecast)
+
+    # Collapse the time dimension and predict one value
+    x = GlobalAveragePooling1D()(x)
+    out = Dense(output_dim)(x)
+
+    model = Model(inputs, out)
     lr = lr or config["model_params"]["optimizer"]["learning_rate"]
     model.compile(optimizer=Adam(lr), loss="mse")
     return model
