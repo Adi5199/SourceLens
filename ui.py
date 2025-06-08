@@ -373,7 +373,7 @@ class MainWindow(QMainWindow):
                 yaxis="y2",
             )
         )
-        if self.preds_open is not None:
+        if self.preds_open is not None and len(self.preds_open) > 0:
             last = df.index[-1]
             fdates = [last + dt.timedelta(days=i + 1) for i in range(len(self.preds_open))]
             fig.add_trace(
@@ -394,6 +394,8 @@ class MainWindow(QMainWindow):
                     line=dict(color=colors["prediction_line"]),
                 )
             )
+        elif self.preds_open is not None:
+            self.status_text.appendPlainText("Prediction arrays are empty; nothing to plot.")
         fig.update_layout(
             xaxis=dict(title="Date", showgrid=False),
             yaxis=dict(title="Price", side="left", showgrid=False),
@@ -477,7 +479,11 @@ class MainWindow(QMainWindow):
             signal = strategies.volatility_breakout(self.data, self.preds_close)
             entries = signal > 0
             exits = signal.shift(1, fill_value=0) > 0
-        from backtest import run_strategy_backtest
+        try:
+            from backtest import run_strategy_backtest
+        except ModuleNotFoundError:
+            QMessageBox.warning(self, "Missing Dependency", "The 'vectorbt' package is required for backtesting.")
+            return
         metrics = run_strategy_backtest(self.data["Close"], entries, exits)
         from utils import explain_performance
         summary = explain_performance(metrics)
