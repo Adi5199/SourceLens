@@ -91,7 +91,8 @@ Setting `training.seed` ensures experiments are reproducible across runs.
 The GUI now features a modern dark theme inspired by uiverse.io snippets. When
 `style.qss` is present in the working directory it will be loaded automatically.
 During model training, progress updates are shown for each cross‑validation fold
-and hyperparameter trial so long operations no longer appear frozen.
+and hyperparameter trial, with additional updates emitted after every epoch so
+long operations no longer appear frozen.
 
 ## Advanced Strategies
 

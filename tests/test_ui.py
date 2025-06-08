@@ -32,3 +32,15 @@ def test_train_worker_receives_params():
         args, kwargs = Mock.call_args
         assert kwargs['cross_validate'] is True
         assert kwargs['tune_trials'] == 5
+
+
+def test_run_strategy_missing_vectorbt(monkeypatch):
+    QApplication.instance() or QApplication([])
+    w = MainWindow()
+    df = pd.DataFrame({'Close': [1, 2, 3], 'Open': [1, 2, 3], 'High': [1,2,3], 'Low':[1,2,3], 'Volume':[10,10,10]}, index=pd.date_range('2020-01-01', periods=3))
+    w.data = df
+    w.preds_close = [1]
+    with patch.dict('sys.modules', {'vectorbt': None}):
+        with patch('PyQt5.QtWidgets.QMessageBox.warning') as warn:
+            w.run_strategy()
+            warn.assert_called_once()

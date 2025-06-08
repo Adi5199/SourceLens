@@ -42,6 +42,232 @@ def flatten_preds(pred):
         return arr[:, 0]
     return arr.reshape(-1)
 
+
+class ProgressCallback(tf.keras.callbacks.Callback):
+    """Keras callback that emits progress percentages."""
+
+    def __init__(self, signal, start=0, span=10):
+        super().__init__()
+        self.signal = signal
+        self.start = start
+        self.span = span
+
+    def on_epoch_end(self, epoch, logs=None):
+        total = self.params.get("epochs", 1)
+        pct = self.start + int(((epoch + 1) / total) * self.span)
+        if pct > 99:
+            pct = 99
+        self.signal.emit(pct)
+
+
+def walk_forward_split(X, n_splits=3):
+    """Yield train and validation indices for walk-forward CV."""
+    step = len(X) // (n_splits + 1)
+    for i in range(n_splits):
+        train_end = step * (i + 1)
+        val_end = train_end + step
+        train_idx = np.arange(0, train_end)
+        val_idx = np.arange(train_end, min(val_end, len(X)))
+        yield train_idx, val_idx
+
+
+def train_models(data, model_type="ensemble", time_steps=None, epochs=None,
+                 ensemble_size=None, cross_validate=False, tune_trials=0,
+                 multi_output=None, seed=None, progress=None):
+    """Build and fit models using the standard pipeline."""
+    time_steps = time_steps or tr["time_steps"]
+    epochs = epochs or tr["default_epochs"]
+    ensemble_size = ensemble_size or tr.get("ensemble_size", 3)
+    multi_output = multi_output if multi_output is not None else tr.get("multi_output", False)
+    if seed is None:
+        seed = tr.get("seed")
+    if seed is not None:
+        import random
+        random.seed(seed)
+        np.random.seed(seed)
+        tf.random.set_seed(seed)
+
+    df = data
+    dataset = df.values
+    names = df.columns.tolist()
+    scaler = RobustScaler()
+    scaled = scaler.fit_transform(dataset)
+    if progress:
+        progress(10)
+
+    open_idx = names.index("Open") if "Open" in names else 0
+    close_idx = names.index("Close")
+
+    X = []
+    y_o = []
+    y_c = []
+    for i in range(time_steps, len(scaled)):
+        X.append(scaled[i - time_steps:i])
+        y_o.append(scaled[i, open_idx])
+        y_c.append(scaled[i, close_idx])
+    X = np.array(X)
+    y_o = np.array(y_o)
+    y_c = np.array(y_c)
+    if progress:
+        progress(20)
+
+    def build_models(lr=None):
+        if multi_output:
+            return create_ensemble_model((time_steps, scaled.shape[1]),
+                                         "lightweight", ensemble_size, 2, lr) if model_type == "ensemble" else [create_multi_output_model((time_steps, scaled.shape[1]), lr)]
+        if model_type == "transformer":
+            return [create_transformer_model((time_steps, scaled.shape[1]), 1, lr)]
+        if model_type == "lightweight":
+            return [create_lightweight_model((time_steps, scaled.shape[1]), 1, lr)]
+        if model_type == "single":
+            return [create_temporal_fusion_model((time_steps, scaled.shape[1]), 1, lr)]
+        if model_type == "nbeats":
+            return [create_nbeats_model((time_steps, scaled.shape[1]), 1, lr)]
+        return create_ensemble_model((time_steps, scaled.shape[1]), model_type, ensemble_size, 1, lr)
+
+    callbacks = [
+        EarlyStopping(monitor="val_loss", patience=tr["patience_early_stopping"], restore_best_weights=True),
+        ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"]),
+    ]
+
+    best_lr = config["model_params"]["optimizer"]["learning_rate"]
+    if cross_validate:
+        if tune_trials:
+            rng = np.random.default_rng(seed)
+            lr_candidates = [float(np.exp(rng.uniform(np.log(1e-4), np.log(5e-3)))) for _ in range(tune_trials)]
+        else:
+            lr_candidates = [best_lr * 0.1, best_lr, best_lr * 10]
+        scores = {}
+        span = 20 / len(lr_candidates)
+        n_splits = tr.get("cross_val_splits", 3)
+        for idx, lr in enumerate(lr_candidates):
+            base = 20 + int(idx * span)
+            scores_for_lr = []
+            for fold, (tr_idx, va_idx) in enumerate(walk_forward_split(X, n_splits), start=1):
+                X_tr, X_va = X[tr_idx], X[va_idx]
+                yo_tr, yo_va = y_o[tr_idx], y_o[va_idx]
+                yc_tr, yc_va = y_c[tr_idx], y_c[va_idx]
+                prog_cb = ProgressCallback(progress, start=base + int((fold - 1)/n_splits*span), span=int(span/n_splits)) if progress else None
+                mo = build_models(lr)
+                mc = build_models(lr)
+                for m in mo:
+                    m.fit(X_tr, yo_tr, validation_data=(X_va, yo_va), epochs=epochs, batch_size=tr["batch_size"], callbacks=callbacks + ([prog_cb] if prog_cb else []), verbose=0)
+                for m in mc:
+                    m.fit(X_tr, yc_tr, validation_data=(X_va, yc_va), epochs=epochs, batch_size=tr["batch_size"], callbacks=callbacks + ([prog_cb] if prog_cb else []), verbose=0)
+                po = np.mean([flatten_preds(m.predict(X_va)) for m in mo], axis=0)
+                pc = np.mean([flatten_preds(m.predict(X_va)) for m in mc], axis=0)
+                tmp = np.zeros((len(po), scaled.shape[1]))
+                tmp[:, open_idx] = po
+                tmp[:, close_idx] = pc
+                inv_o = scaler.inverse_transform(tmp)[:, open_idx]
+                inv_c = scaler.inverse_transform(tmp)[:, close_idx]
+                tmp_true = np.zeros_like(tmp)
+                tmp_true[:, open_idx] = yo_va
+                tmp_true[:, close_idx] = yc_va
+                true_o = scaler.inverse_transform(tmp_true)[:, open_idx]
+                true_c = scaler.inverse_transform(tmp_true)[:, close_idx]
+                mape_o = mean_absolute_percentage_error(true_o, inv_o) * 100
+                mape_c = mean_absolute_percentage_error(true_c, inv_c) * 100
+                scores_for_lr.append((mape_o + mape_c) / 2)
+                if progress:
+                    progress(base + int((fold / n_splits) * span))
+            scores[lr] = float(np.mean(scores_for_lr))
+        best_lr = min(scores, key=scores.get)
+        if progress:
+            progress(40)
+    elif tune_trials:
+        def tuner_model_builder(hp):
+            hp_lr = hp.Float("lr", 1e-4, 5e-3, sampling="log")
+            units1 = hp.Int("units1", 32, 256, step=32)
+            units2 = hp.Int("units2", 32, 256, step=32)
+            dropout = hp.Float("dropout", 0.0, 0.5, step=0.1)
+            opt_choice = hp.Choice("optimizer", ["adam", "sgd"])
+            inputs = Input(shape=(time_steps, scaled.shape[1]))
+            x = LSTM(units1, return_sequences=True)(inputs)
+            x = Dropout(dropout)(x)
+            x = LSTM(units2)(x)
+            outputs = Dense(1)(x)
+            model = Model(inputs, outputs)
+            opt = Adam(hp_lr) if opt_choice == "adam" else SGD(hp_lr)
+            model.compile(optimizer=opt, loss="mse")
+            return model
+
+        tuner = kt.RandomSearch(
+            tuner_model_builder,
+            objective="val_loss",
+            max_trials=tune_trials,
+            overwrite=True,
+            directory="tuner_tmp",
+            project_name="stock_pred",
+        )
+        tuner.search(X, y_o, validation_split=0.2, epochs=10, verbose=0)
+        best_hp = tuner.get_best_hyperparameters(1)[0]
+        best_lr = best_hp.get("lr")
+        if progress:
+            progress(40)
+
+    if multi_output:
+        models = build_models(best_lr)
+    else:
+        models_open = build_models(best_lr)
+        models_close = build_models(best_lr)
+
+    split = int(len(X) * tr["train_split"])
+    X_train, X_val = X[:split], X[split:]
+    yo_train, yo_val = y_o[:split], y_o[split:]
+    yc_train, yc_val = y_c[:split], y_c[split:]
+
+    prog_cb = ProgressCallback(progress, start=40, span=30) if progress else None
+
+    if multi_output:
+        for m in models:
+            m.fit(
+                X_train,
+                [yo_train, yc_train],
+                validation_data=(X_val, [yo_val, yc_val]),
+                epochs=epochs,
+                batch_size=tr["batch_size"],
+                callbacks=callbacks + ([prog_cb] if prog_cb else []),
+                verbose=0,
+            )
+    else:
+        for m in models_open:
+            m.fit(
+                X_train,
+                yo_train,
+                validation_data=(X_val, yo_val),
+                epochs=epochs,
+                batch_size=tr["batch_size"],
+                callbacks=callbacks + ([prog_cb] if prog_cb else []),
+                verbose=0,
+            )
+        for m in models_close:
+            m.fit(
+                X_train,
+                yc_train,
+                validation_data=(X_val, yc_val),
+                epochs=epochs,
+                batch_size=tr["batch_size"],
+                callbacks=callbacks + ([prog_cb] if prog_cb else []),
+                verbose=0,
+            )
+    if progress:
+        progress(70)
+
+    return {
+        "models": models if multi_output else None,
+        "models_open": None if multi_output else models_open,
+        "models_close": None if multi_output else models_close,
+        "scaler": scaler,
+        "open_idx": open_idx,
+        "close_idx": close_idx,
+        "names": names,
+        "X": X,
+        "y_o": y_o,
+        "y_c": y_c,
+        "scaled": scaled,
+    }
+
 class TrainWorker(QThread):
     finished = pyqtSignal(
         np.ndarray, np.ndarray,   # preds_open, preds_close
@@ -69,229 +295,42 @@ class TrainWorker(QThread):
         self.multi_output = multi_output if multi_output is not None else tr.get("multi_output", False)
         self.seed = seed if seed is not None else tr.get("seed")
 
-    def walk_forward_split(self, X, n_splits=3):
-        """Yield train and validation indices for walk-forward CV."""
-        step = len(X) // (n_splits + 1)
-        for i in range(n_splits):
-            train_end = step * (i + 1)
-            val_end = train_end + step
-            train_idx = np.arange(0, train_end)
-            val_idx = np.arange(train_end, min(val_end, len(X)))
-            yield train_idx, val_idx
-
-    def cross_validate_lr(self, lr, X, y_o, y_c, scaler, open_idx, close_idx,
-                          n_features, build_models, callbacks,
-                          base_prog=20, prog_span=10):
-        """Return mean MAPE over CV folds for a given learning rate."""
-        cv = self.walk_forward_split(X, n_splits=tr.get("cross_val_splits", 3))
-        scores = []
-        for fold, (tr_idx, va_idx) in enumerate(cv, start=1):
-            X_tr, X_va = X[tr_idx], X[va_idx]
-            yo_tr, yo_va = y_o[tr_idx], y_o[va_idx]
-            yc_tr, yc_va = y_c[tr_idx], y_c[va_idx]
-            mo = build_models(lr)
-            mc = build_models(lr)
-            for m in mo:
-                m.fit(
-                    X_tr,
-                    yo_tr,
-                    validation_data=(X_va, yo_va),
-                    epochs=self.epochs,
-                    batch_size=tr["batch_size"],
-                    callbacks=callbacks,
-                    verbose=0,
-                )
-            for m in mc:
-                m.fit(
-                    X_tr,
-                    yc_tr,
-                    validation_data=(X_va, yc_va),
-                    epochs=self.epochs,
-                    batch_size=tr["batch_size"],
-                    callbacks=callbacks,
-                    verbose=0,
-                )
-            po = np.mean([flatten_preds(m.predict(X_va)) for m in mo], axis=0)
-            pc = np.mean([flatten_preds(m.predict(X_va)) for m in mc], axis=0)
-            tmp = np.zeros((len(po), n_features))
-            tmp[:, open_idx] = po
-            tmp[:, close_idx] = pc
-            inv_o = scaler.inverse_transform(tmp)[:, open_idx]
-            inv_c = scaler.inverse_transform(tmp)[:, close_idx]
-            tmp_true = np.zeros_like(tmp)
-            tmp_true[:, open_idx] = yo_va
-            tmp_true[:, close_idx] = yc_va
-            true_o = scaler.inverse_transform(tmp_true)[:, open_idx]
-            true_c = scaler.inverse_transform(tmp_true)[:, close_idx]
-            mape_o = mean_absolute_percentage_error(true_o, inv_o) * 100
-            mape_c = mean_absolute_percentage_error(true_c, inv_c) * 100
-            scores.append((mape_o + mape_c) / 2)
-            n_splits = tr.get("cross_val_splits", 3)
-            self.progress.emit(base_prog + int((fold / n_splits) * prog_span))
-        return float(np.mean(scores))
 
     def run(self):
         try:
-            if self.seed is not None:
-                import random
-                random.seed(self.seed)
-                np.random.seed(self.seed)
-                tf.random.set_seed(self.seed)
+            result = train_models(
+                self.data,
+                model_type=self.model_type,
+                time_steps=self.time_steps,
+                epochs=self.epochs,
+                ensemble_size=self.ensemble_size,
+                cross_validate=self.cross_validate,
+                tune_trials=self.tune_trials,
+                multi_output=self.multi_output,
+                seed=self.seed,
+                progress=self.progress.emit,
+            )
 
-            df = self.data
-            dataset = df.values
-            names = df.columns.tolist()
-            if len(dataset) < self.time_steps + 1:
-                self.error.emit("Not enough data for training.")
-                return
+            scaled = result["scaled"]
+            open_idx = result["open_idx"]
+            close_idx = result["close_idx"]
+            names = result["names"]
+            X = result["X"]
+            y_o = result["y_o"]
+            y_c = result["y_c"]
+            scaler = result["scaler"]
 
-            scaler = RobustScaler()
-            scaled = scaler.fit_transform(dataset)
-            self.progress.emit(10)
-
-            # Identify target indices
-            open_idx = names.index("Open") if "Open" in names else 0
-            close_idx = names.index("Close")
-
-            # Build sequences and targets
-            X, y_o, y_c = [], [], []
-            for i in range(self.time_steps, len(scaled)):
-                X.append(scaled[i-self.time_steps:i])
-                y_o.append(scaled[i, open_idx])
-                y_c.append(scaled[i, close_idx])
-            X = np.array(X)
-            y_o = np.array(y_o)
-            y_c = np.array(y_c)
-            self.progress.emit(20)
-
-            # Model factory
-            def build_models(lr=None):
-                if self.multi_output:
-                    return create_ensemble_model((self.time_steps, scaled.shape[1]),
-                                                 "lightweight", self.ensemble_size, 2, lr) if self.model_type == "ensemble" else [create_multi_output_model((self.time_steps, scaled.shape[1]), lr)]
-                if self.model_type == "transformer":
-                    return [create_transformer_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                if self.model_type == "lightweight":
-                    return [create_lightweight_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                if self.model_type == "single":
-                    return [create_temporal_fusion_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                if self.model_type == "nbeats":
-                    return [create_nbeats_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                # ensemble
-                return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, self.ensemble_size, 1, lr)
-
-            callbacks = [
-                EarlyStopping(monitor="val_loss", patience=tr["patience_early_stopping"], restore_best_weights=True),
-                ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"])
-            ]
-
-            def save_model_list(models, prefix):
-                os.makedirs("saved_models", exist_ok=True)
-                for i, m in enumerate(models):
-                    path = os.path.join("saved_models", f"{prefix}_{i}.h5")
-                    try:
-                        m.save(path, include_optimizer=False)
-                    except Exception as e:
-                        logger.warning(f"Failed to save model {path}: {e}")
-
-
-            best_lr = config["model_params"]["optimizer"]["learning_rate"]
-            if self.cross_validate:
-                if self.tune_trials:
-                    rng = np.random.default_rng(self.seed)
-                    lr_candidates = [float(np.exp(rng.uniform(np.log(1e-4), np.log(5e-3)))) for _ in range(self.tune_trials)]
-                else:
-                    lr_candidates = [best_lr * 0.1, best_lr, best_lr * 10]
-                scores = {}
-                span = 20 / len(lr_candidates)
-                for idx, lr in enumerate(lr_candidates):
-                    base = 20 + int(idx * span)
-                    scores[lr] = self.cross_validate_lr(
-                        lr,
-                        X,
-                        y_o,
-                        y_c,
-                        scaler,
-                        open_idx,
-                        close_idx,
-                        scaled.shape[1],
-                        build_models,
-                        callbacks,
-                        base_prog=base,
-                        prog_span=int(span),
-                    )
-                best_lr = min(scores, key=scores.get)
-                self.progress.emit(40)
-            elif self.tune_trials:
-                def tuner_model_builder(hp):
-                    hp_lr = hp.Float("lr", 1e-4, 5e-3, sampling="log")
-                    units1 = hp.Int("units1", 32, 256, step=32)
-                    units2 = hp.Int("units2", 32, 256, step=32)
-                    dropout = hp.Float("dropout", 0.0, 0.5, step=0.1)
-                    opt_choice = hp.Choice("optimizer", ["adam", "sgd"])
-                    inputs = Input(shape=(self.time_steps, scaled.shape[1]))
-                    x = LSTM(units1, return_sequences=True)(inputs)
-                    x = Dropout(dropout)(x)
-                    x = LSTM(units2)(x)
-                    outputs = Dense(1)(x)
-                    model = Model(inputs, outputs)
-                    opt = Adam(hp_lr) if opt_choice == "adam" else SGD(hp_lr)
-                    model.compile(optimizer=opt, loss="mse")
-                    return model
-
-                tuner = kt.RandomSearch(
-                    tuner_model_builder,
-                    objective="val_loss",
-                    max_trials=self.tune_trials,
-                    overwrite=True,
-                    directory="tuner_tmp",
-                    project_name="stock_pred",
-                )
-                tuner.search(X, y_o, validation_split=0.2, epochs=10, verbose=0)
-                best_hp = tuner.get_best_hyperparameters(1)[0]
-                best_lr = best_hp.get("lr")
-                self.progress.emit(40)
-
-            if self.multi_output:
-                models = build_models(best_lr)
-            else:
-                models_open = build_models(best_lr)
-                models_close = build_models(best_lr)
-
-            # Split train/val
+            dataset = self.data.values
             split = int(len(X) * tr["train_split"])
             X_train, X_val = X[:split], X[split:]
-            yo_train, yo_val = y_o[:split], y_o[split:]
-            yc_train, yc_val = y_c[:split], y_c[split:]
+            yo_val = y_o[split:]
+            yc_val = y_c[split:]
 
             if self.multi_output:
-                for m in models:
-                    m.fit(
-                        X_train,
-                        [yo_train, yc_train],
-                        validation_data=(X_val, [yo_val, yc_val]),
-                        epochs=self.epochs,
-                        batch_size=tr["batch_size"],
-                        callbacks=callbacks,
-                        verbose=0,
-                    )
-                self.progress.emit(70)
+                models = result["models"]
             else:
-                for m in models_open:
-                    m.fit(X_train, yo_train, validation_data=(X_val, yo_val),
-                          epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
-                self.progress.emit(50)
-                for m in models_close:
-                    m.fit(X_train, yc_train, validation_data=(X_val, yc_val),
-                          epochs=self.epochs, batch_size=tr["batch_size"], callbacks=callbacks, verbose=0)
-                self.progress.emit(70)
-
-            # Persist models
-            if self.multi_output:
-                save_model_list(models, "multi")
-            else:
-                save_model_list(models_open, "open")
-                save_model_list(models_close, "close")
+                models_open = result["models_open"]
+                models_close = result["models_close"]
 
             # Validation predictions and inverse transform
             if self.multi_output:
@@ -404,103 +443,50 @@ class TestWorker(QThread):
         self.epochs = epochs or tr["default_epochs"]
         self.multi_output = multi_output if multi_output is not None else tr.get("multi_output", False)
         self.seed = seed if seed is not None else tr.get("seed")
+        self.cross_validate = False
+        self.tune_trials = 0
 
     def run(self):
         try:
-            if self.seed is not None:
-                import random
-                random.seed(self.seed)
-                np.random.seed(self.seed)
-                tf.random.set_seed(self.seed)
-            df = self.data
-            dataset = df.values
-            names = df.columns.tolist()
-            open_idx = names.index("Open") if "Open" in names else 0
-            close_idx = names.index("Close")
-            scaler = RobustScaler()
-            scaled = scaler.fit_transform(dataset)
-            self.progress.emit(20)
+            train_df = self.data.iloc[:-1]
+            result = train_models(
+                train_df,
+                model_type=self.model_type,
+                time_steps=self.time_steps,
+                epochs=self.epochs,
+                ensemble_size=tr.get("ensemble_size", 3),
+                cross_validate=self.cross_validate,
+                tune_trials=self.tune_trials,
+                multi_output=self.multi_output,
+                seed=self.seed,
+                progress=self.progress.emit,
+            )
 
-            # Build sequences for training/testing
-            X, yo, yc = [], [], []
-            for i in range(self.time_steps, len(scaled)):
-                X.append(scaled[i-self.time_steps:i])
-                yo.append(scaled[i, open_idx])
-                yc.append(scaled[i, close_idx])
-            X = np.array(X)
-            yo = np.array(yo)
-            yc = np.array(yc)
-            if len(X) < 2:
-                self.error.emit("Not enough data for testing.")
-                return
+            scaler = result["scaler"]
+            open_idx = result["open_idx"]
+            close_idx = result["close_idx"]
 
-            X_train, X_test = X[:-1], X[-1:].reshape(1, self.time_steps, scaled.shape[1])
-            yo_train, yo_test = yo[:-1], yo[-1]
-            yc_train, yc_test = yc[:-1], yc[-1]
-
-            def build_models(lr=None):
-                if self.multi_output:
-                    return create_ensemble_model((self.time_steps, scaled.shape[1]),
-                                                 "lightweight", tr.get("ensemble_size", 3), 2, lr) if self.model_type == "ensemble" else [create_multi_output_model((self.time_steps, scaled.shape[1]), lr)]
-                if self.model_type == "transformer":
-                    return [create_transformer_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                if self.model_type == "lightweight":
-                    return [create_lightweight_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                if self.model_type == "single":
-                    return [create_temporal_fusion_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                if self.model_type == "nbeats":
-                    return [create_nbeats_model((self.time_steps, scaled.shape[1]), 1, lr)]
-                return create_ensemble_model((self.time_steps, scaled.shape[1]), self.model_type, tr.get("ensemble_size", 3), 1, lr)
+            scaled_all = scaler.transform(self.data.values)
+            X_all = []
+            for i in range(self.time_steps, len(scaled_all)):
+                X_all.append(scaled_all[i-self.time_steps:i])
+            X_all = np.array(X_all)
+            X_test = X_all[-1:].reshape(1, self.time_steps, scaled_all.shape[1])
+            yo_test = scaled_all[-1, open_idx]
+            yc_test = scaled_all[-1, close_idx]
 
             if self.multi_output:
-                models = build_models()
-            else:
-                models_open = build_models()
-                models_close = build_models()
-            callbacks = [
-                EarlyStopping(monitor="val_loss", patience=tr["patience_early_stopping"], restore_best_weights=True),
-                ReduceLROnPlateau(monitor="val_loss", factor=tr["factor_reduce_lr"], patience=tr["patience_reduce_lr"], min_lr=tr["min_lr"])
-            ]
-            if self.multi_output:
-                for m in models:
-                    m.fit(
-                        X_train,
-                        [yo_train, yc_train],
-                        validation_split=tr["val_split"],
-                        epochs=self.epochs,
-                        batch_size=tr["batch_size"],
-                        callbacks=callbacks,
-                        verbose=0,
-                    )
-            else:
-                for m in models_open:
-                    m.fit(
-                        X_train, yo_train,
-                        validation_split=tr["val_split"],
-                        epochs=self.epochs,
-                        batch_size=tr["batch_size"],
-                        callbacks=callbacks,
-                        verbose=0
-                    )
-                for m in models_close:
-                    m.fit(
-                        X_train, yc_train,
-                        validation_split=tr["val_split"],
-                        epochs=self.epochs,
-                        batch_size=tr["batch_size"],
-                        callbacks=callbacks,
-                        verbose=0
-                    )
-            self.progress.emit(60)
-
-            if self.multi_output:
+                models = result["models"]
                 preds = [m.predict(X_test) for m in models]
                 pred_o = np.mean([flatten_preds(p[0])[0] for p in preds])
                 pred_c = np.mean([flatten_preds(p[1])[0] for p in preds])
             else:
+                models_open = result["models_open"]
+                models_close = result["models_close"]
                 pred_o = np.mean([flatten_preds(m.predict(X_test))[0] for m in models_open])
                 pred_c = np.mean([flatten_preds(m.predict(X_test))[0] for m in models_close])
-            tmp = np.zeros((1, scaled.shape[1]))
+
+            tmp = np.zeros((1, scaled_all.shape[1]))
             tmp[0, open_idx] = pred_o
             tmp[0, close_idx] = pred_c
             inv_pred = scaler.inverse_transform(tmp)[0]
