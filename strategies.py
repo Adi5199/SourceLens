@@ -75,3 +75,58 @@ def volatility_breakout(df: pd.DataFrame, preds=None) -> pd.Series:
         signal[breakout] = 1
     return signal
 
+
+def signal_to_calls(signal: pd.Series, df: pd.DataFrame, stop_pct: float = 0.05) -> pd.DataFrame:
+    """Convert a binary signal into buy/hold/sell calls with stop losses."""
+    actions = []
+    stops = []
+    in_position = False
+    entry_price = None
+    close = df.get("Close", pd.Series(index=signal.index, dtype=float))
+
+    for date, s in signal.items():
+        price = close.loc[date]
+        if s > 0 and not in_position:
+            actions.append("BUY")
+            entry_price = price
+            stops.append(price * (1 - stop_pct) if price == price else None)
+            in_position = True
+        elif s > 0 and in_position:
+            actions.append("HOLD")
+            stops.append(entry_price * (1 - stop_pct) if entry_price is not None else None)
+        elif s == 0 and in_position:
+            actions.append("SELL")
+            stops.append(None)
+            in_position = False
+            entry_price = None
+        else:
+            actions.append("HOLD")
+            stops.append(None)
+
+    return pd.DataFrame({"action": actions, "stop_loss": stops}, index=signal.index)
+
+
+if __name__ == "__main__":
+    # Example usage when executing this file directly.
+    # Fetch historical data for a stock and generate
+    # trend-following signals.
+    import argparse
+    import yfinance as yf
+    from data import compute_features
+
+    parser = argparse.ArgumentParser(description="Run a sample strategy")
+    parser.add_argument("--ticker", default="AAPL", help="Ticker symbol to fetch")
+    parser.add_argument("--period", default="6mo", help="Data period, e.g. 1y or 6mo")
+    args = parser.parse_args()
+
+    print(f"Fetching {args.ticker} data for {args.period}...")
+    df = yf.download(args.ticker, period=args.period, progress=False)
+    if df.empty:
+        raise SystemExit("No data fetched. Try a different ticker or period.")
+
+    df = compute_features(df)
+
+    signals = trend_following(df)
+    calls = signal_to_calls(signals, df)
+    print(calls.head())
+
