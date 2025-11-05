@@ -44,3 +44,10 @@ def test_run_strategy_missing_vectorbt(monkeypatch):
         with patch('PyQt5.QtWidgets.QMessageBox.warning') as warn:
             w.run_strategy()
             warn.assert_called_once()
+
+
+def test_model_combo_has_itransformer():
+    QApplication.instance() or QApplication([])
+    w = MainWindow()
+    options = [w.model_combo.itemText(i) for i in range(w.model_combo.count())]
+    assert "iTransformer" in options

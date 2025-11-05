@@ -3,7 +3,7 @@ from tensorflow.keras.layers import (Input, Dense, Dropout, LSTM, GRU,
                                      Bidirectional, LayerNormalization,
                                      MultiHeadAttention, Conv1D,
                                      GlobalAveragePooling1D, Concatenate,
-                                     TimeDistributed)
+                                     TimeDistributed, Permute)
 from tensorflow.keras.optimizers import Adam
 from tensorflow.keras.regularizers import l1_l2
 from utils import load_config
@@ -39,6 +39,29 @@ def create_transformer_model(input_shape, output_dim=1, lr=None):
     x = LayerNormalization()(x + attn)
     ff = Dense(config["model_params"]["transformer"]["ff_units"], activation="relu")(x)
     ff = Dense(input_shape[-1])(ff)
+    x = LayerNormalization()(x + ff)
+    x = GlobalAveragePooling1D()(x)
+    outputs = Dense(output_dim)(x)
+    model = Model(inputs, outputs)
+    lr = lr or config["model_params"]["optimizer"]["learning_rate"]
+    model.compile(optimizer=Adam(lr), loss="mse")
+    return model
+
+
+def create_itransformer_model(input_shape, output_dim=1, lr=None):
+    """iTransformer: attention over feature dimension."""
+    inputs = Input(shape=input_shape)
+    # Invert time/feature dimensions so attention operates across features.
+    x = Permute((2, 1))(inputs)
+    x = Dense(input_shape[0])(x)
+    cfg = config["model_params"].get("itransformer", {})
+    attn = MultiHeadAttention(
+        num_heads=cfg.get("num_heads", 4),
+        key_dim=cfg.get("key_dim", 64),
+    )(x, x)
+    x = LayerNormalization()(x + attn)
+    ff = Dense(cfg.get("ff_units", 128), activation="relu")(x)
+    ff = Dense(input_shape[0])(ff)
     x = LayerNormalization()(x + ff)
     x = GlobalAveragePooling1D()(x)
     outputs = Dense(output_dim)(x)
@@ -126,6 +149,8 @@ def create_ensemble_model(input_shape, model_type="ensemble", n_models=3, output
             m = create_lightweight_model(input_shape, output_dim, lr)
         elif model_type == "transformer":
             m = create_transformer_model(input_shape, output_dim, lr)
+        elif model_type == "itransformer":
+            m = create_itransformer_model(input_shape, output_dim, lr)
         elif model_type == "single":
             m = create_temporal_fusion_model(input_shape, output_dim, lr)
         elif model_type == "nbeats":

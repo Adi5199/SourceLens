@@ -13,6 +13,10 @@ model_params:
     num_heads: 4
     key_dim: 64
     ff_units: 128
+  itransformer:
+    num_heads: 4
+    key_dim: 64
+    ff_units: 128
   temporal_fusion:
     lstm_units: [128, 64]
     gru_units: [128, 64]

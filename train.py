@@ -20,7 +20,8 @@ from models import (
     create_temporal_fusion_model,
     create_ensemble_model,
     create_nbeats_model,
-    create_multi_output_model
+    create_multi_output_model,
+    create_itransformer_model,
 )
 from utils import logger, load_config
 
@@ -117,6 +118,8 @@ def train_models(data, model_type="ensemble", time_steps=None, epochs=None,
                                          "lightweight", ensemble_size, 2, lr) if model_type == "ensemble" else [create_multi_output_model((time_steps, scaled.shape[1]), lr)]
         if model_type == "transformer":
             return [create_transformer_model((time_steps, scaled.shape[1]), 1, lr)]
+        if model_type == "itransformer":
+            return [create_itransformer_model((time_steps, scaled.shape[1]), 1, lr)]
         if model_type == "lightweight":
             return [create_lightweight_model((time_steps, scaled.shape[1]), 1, lr)]
         if model_type == "single":
@@ -178,6 +181,8 @@ def train_models(data, model_type="ensemble", time_steps=None, epochs=None,
     elif tune_trials:
         def tuner_model_builder(hp):
             hp_lr = hp.Float("lr", 1e-4, 5e-3, sampling="log")
+            if model_type == "itransformer":
+                return create_itransformer_model((time_steps, scaled.shape[1]), 1, hp_lr)
             units1 = hp.Int("units1", 32, 256, step=32)
             units2 = hp.Int("units2", 32, 256, step=32)
             dropout = hp.Float("dropout", 0.0, 0.5, step=0.1)
